@@ -1,0 +1,49 @@
+name: Bug report
+description: Report a bug in Clock
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for the report. Please fill in as much as you can.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Clock ...
+        2. Press ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: e.g. Doov R77 Pro, Android 14 (GSI)
+    validations:
+      required: true
+  - type: dropdown
+    id: input
+    attributes:
+      label: How were you using the app?
+      options:
+        - D-pad/keypad only
+        - Touch
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Optional. `adb logcat` output is welcome.
+    validations:
+      required: false

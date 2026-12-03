@@ -1,0 +1,120 @@
+<resources>
+    <string name="app_name">Clock</string>
+
+    <!-- Shared -->
+    <string name="common_cancel">Cancel</string>
+    <string name="common_on">On</string>
+    <string name="common_off">Off</string>
+
+    <!-- Home -->
+    <string name="home_empty">No timers running</string>
+    <string name="home_empty_hint">Timers, alarms and the stopwatch appear here</string>
+
+    <!-- Tabs -->
+    <string name="tab_timers">"Timers"</string>
+    <string name="tab_alarms">"Alarms"</string>
+    <string name="tab_stopwatch">"Stopwatch"</string>
+
+    <!-- Timers tab -->
+    <string name="timer_new_row">"New timer"</string>
+    <string name="timer_row_label">"Timer"</string>
+    <string name="timer_cancel_title">"Cancel timer?"</string>
+    <string name="timer_cancel_message">"The countdown stops and the row disappears."</string>
+    <string name="timer_cancel_confirm">"Cancel timer"</string>
+
+    <!-- Timer entry -->
+    <string name="timer_unit_hours">"h"</string>
+    <string name="timer_unit_minutes">"m"</string>
+    <string name="timer_unit_seconds">"s"</string>
+
+    <!-- Alarms tab -->
+    <string name="alarm_new_row">"New alarm"</string>
+    <string name="alarm_row">"%1$s %2$s"</string>
+    <string name="alarm_row_once">"%1$s %2$s \u00b7 %3$s"</string>
+    <string name="alarm_row_enabled">"%1$s \u2713"</string>
+    <string name="alarm_day_today">"Today"</string>
+    <string name="alarm_day_tomorrow">"Tomorrow"</string>
+    <string name="alarm_new_title">"New alarm"</string>
+    <string name="alarm_edit_title">"Edit alarm"</string>
+    <string name="alarm_options_title">"Alarm options"</string>
+    <string name="alarm_more_edit">"Edit"</string>
+    <string name="alarm_more_delete">"Delete"</string>
+    <string name="alarm_delete_title">"Delete alarm?"</string>
+    <string name="alarm_delete_message">"The alarm is removed and its schedule cancelled."</string>
+    <string name="alarm_delete_confirm">"Delete alarm"</string>
+    <string name="alarm_unit_hours">"hh"</string>
+    <string name="alarm_unit_minutes">"mm"</string>
+    <string name="repeat_once">"Once"</string>
+    <string name="repeat_daily">"Daily"</string>
+    <string name="repeat_weekdays">"Weekdays"</string>
+    <string name="repeat_weekends">"Weekends"</string>
+
+    <!-- Stopwatch tab -->
+    <string name="stopwatch_start">"Start"</string>
+    <string name="stopwatch_pause">"Pause"</string>
+    <string name="stopwatch_resume">"Resume"</string>
+    <string name="stopwatch_lap">"Lap"</string>
+    <string name="stopwatch_reset">"Reset"</string>
+    <string name="stopwatch_lap_row">"Lap %1$d · %2$s · +%3$s"</string>
+
+    <!-- Settings -->
+    <string name="settings_title">"Settings"</string>
+    <string name="settings_theme">"Theme: %1$s"</string>
+    <string name="theme_auto">"Auto"</string>
+    <string name="theme_light">"Light"</string>
+    <string name="theme_dark">"Dark"</string>
+    <string name="settings_snooze_length">"Snooze length: %1$s"</string>
+    <string name="settings_exact_alarms">"Exact alarms: %1$s"</string>
+    <string name="settings_notifications">"Notifications: %1$s"</string>
+    <string name="settings_full_screen">"Alarm full-screen: %1$s"</string>
+    <string name="exact_alarm_granted">"Granted"</string>
+    <string name="exact_alarm_denied">"Denied"</string>
+    <string name="settings_hint_bar">"Hint bar: %1$s"</string>
+    <string name="hint_style_default">"Default"</string>
+    <string name="hint_style_compact">"Compact"</string>
+    <string name="hint_style_off">"Off"</string>
+    <string name="settings_follow_family">"Follow family"</string>
+    <string name="settings_licences">"Licences"</string>
+    <string name="licences_title">"Licences"</string>
+    <string name="licence_androidx">"AndroidX libraries (core, activity, lifecycle, compose, room, datastore, hilt, test)"</string>
+    <string name="licence_dagger_hilt">"Dagger/Hilt"</string>
+    <string name="licence_error_prone">"Error Prone annotations"</string>
+    <string name="licence_sentry">"Sentry Android SDK"</string>
+    <string name="licence_kotlin_coroutines">"Kotlin coroutines (test only)"</string>
+    <string name="licence_robolectric">"Robolectric (test only)"</string>
+    <string name="licence_junit">"JUnit 4 (test only)"</string>
+    <plurals name="settings_snooze_minutes">
+        <item quantity="one">"%d minute"</item>
+        <item quantity="other">"%d minutes"</item>
+    </plurals>
+
+    <!-- Hints -->
+    <string name="hint_new_timer">"Set timer"</string>
+    <string name="hint_start">"Start timer"</string>
+    <string name="hint_erase">"Erase"</string>
+    <string name="hint_new_alarm">"Set alarm"</string>
+    <string name="hint_repeat">"Repeat"</string>
+    <string name="hint_save">"Save"</string>
+    <string name="hint_adjust">"Adjust"</string>
+    <string name="hint_settings">"Settings"</string>
+    <string name="hint_more">"More"</string>
+
+    <!-- Service notifications -->
+    <string name="channel_running_name">"Running timers"</string>
+    <string name="channel_alarm_name">"Timers and alarms"</string>
+    <plurals name="notification_timers_running">
+        <item quantity="one">"%d timer running"</item>
+        <item quantity="other">"%d timers running"</item>
+    </plurals>
+    <plurals name="notification_timers_and_stopwatch_running">
+        <item quantity="one">"%d timer + stopwatch running"</item>
+        <item quantity="other">"%d timers + stopwatch running"</item>
+    </plurals>
+    <string name="notification_stopwatch_running">"Stopwatch running"</string>
+    <string name="ringing_timer_title">"Time\u2019s up"</string>
+    <string name="ringing_timer_text">"A timer finished"</string>
+    <string name="ringing_alarm_text">"Alarm"</string>
+    <string name="ringing_any_key_dismiss">"Press any key to dismiss"</string>
+    <string name="ringing_action_snooze">"Snooze"</string>
+    <string name="ringing_action_dismiss">"Dismiss"</string>
+</resources>

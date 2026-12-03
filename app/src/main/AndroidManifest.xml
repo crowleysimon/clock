@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- A foreground service needs these two platform permissions; the plan's
+         "exactly five" list predates the ClockService (Task 4) choosing the
+         specialUse foreground type, which has no matching standard type. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <application
+        android:name=".ClockApplication"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:usesCleartextTraffic="false"
+        android:theme="@style/Theme.Clock">
+
+        <!-- Sentry reports crashes, ANRs and app-start timing. The DSN is
+             filled in from local.properties at build time so no account detail
+             is committed; empty simply leaves the SDK disabled. Auto-init is
+             off because ClockApplication initialises Sentry itself, ahead of
+             Hilt's injection. -->
+        <meta-data
+            android:name="io.sentry.dsn"
+            android:value="${sentryDsn}" />
+        <meta-data
+            android:name="io.sentry.auto-init"
+            android:value="false" />
+
+        <!-- Portrait is a deliberate product decision for keypad phones. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="adjustResize"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SET_ALARM" />
+                <action android:name="android.intent.action.SET_TIMER" />
+                <action android:name="android.intent.action.SHOW_ALARMS" />
+                <action android:name="android.intent.action.SHOW_TIMERS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Full-screen ringing over the lock screen: launched by the alarm
+             notification's full-screen intent (own app, so not exported),
+             shows when locked and turns the screen on. -->
+        <activity
+            android:name=".ui.screens.ringing.RingingActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+
+        <!-- Foreground host for the clock state machine: keeps the countdown
+             notification live while the app is closed. No standard FGS type
+             fits a clock, so specialUse it is, with the subtype property. -->
+        <service
+            android:name=".service.ClockService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Countdown timers, stopwatch and alarms for a keypad-only clock" />
+        </service>
+
+        <!-- Re-schedules every enabled alarm and the earliest running timer
+             after a reboot; pending intents do not survive one. BOOT_COMPLETED
+             is a protected broadcast, so only the system can target this
+             receiver. -->
+        <receiver
+            android:name=".service.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Alarms are resolved from wall-clock times when they are armed, so a
+             clock or time-zone change leaves them firing at the old instant
+             until something re-arms them. Both actions are protected system
+             broadcasts. -->
+        <receiver
+            android:name=".service.TimeChangeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- Exported read-only status summary for the Launcher glanceable strip. -->
+        <provider
+            android:name=".status.ClockStatusProvider"
+            android:authorities="com.crowleysimon.clock.status"
+            android:exported="true" />
+    </application>
+
+</manifest>

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out app
+        uses: actions/checkout@v4
+        with:
+          path: clock
+
+      - name: Check out family-ui
+        uses: actions/checkout@v4
+        with:
+          repository: crowleysimon/family-ui
+          path: family-ui
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Lint and unit tests run as separate invocations: co-running K2 FIR
+      # analysis with test sources can intermittently crash.
+      - name: Lint
+        working-directory: clock
+        run: ./gradlew :app:lintDebug --console=plain
+
+      - name: Unit tests
+        working-directory: clock
+        run: ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Assemble debug APK
+        working-directory: clock
+        run: ./gradlew :app:assembleDebug --console=plain
+
+      - name: Assemble benchmark APK
+        working-directory: clock
+        run: ./gradlew :benchmark:assemble --console=plain

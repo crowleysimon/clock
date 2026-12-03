@@ -1,0 +1,8 @@
+<resources>
+    <!-- Compose draws everything; the XML theme only provides base chrome. -->
+    <style name="Theme.Clock" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@color/clock_background</item>
+    </style>
+</resources>

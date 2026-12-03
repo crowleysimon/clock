@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest a change or a new feature for Clock
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the need rather than a specific implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested approach
+    validations:
+      required: false
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Constraints
+      description: Clock is D-pad first and privacy first; please confirm your idea fits.
+      options:
+        - label: It can be operated with the D-pad/keypad alone.
+          required: false
+        - label: It does not add accounts, tracking, or unnecessary permissions/network destinations.
+          required: false
