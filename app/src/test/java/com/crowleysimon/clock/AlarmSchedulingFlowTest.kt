@@ -662,7 +662,9 @@ class AlarmSchedulingFlowTest {
      */
     @Test
     fun ringingADailyAlarmReArmsItForTomorrowRatherThanGoingSilent() {
-        seed(alarm("daily-1", 7, 30, repeat = "DAILY", enabled = false))
+        val now = at(clock.millis())
+        val past = if (now.hour == 0 && now.minute == 0) now else now.minusMinutes(1)
+        seed(alarm("daily-1", past.hour, past.minute, repeat = "DAILY", enabled = false))
         armFocusedRow("daily-1")
 
         machine.ring("daily-1")
@@ -672,9 +674,9 @@ class AlarmSchedulingFlowTest {
         val rearmed = fireFor("daily-1")
         assertNotNull("tomorrow's fire is armed", rearmed)
         val whenAt = at(rearmed!!.triggerAtTime)
-        assertEquals("at the same time of day", 7, whenAt.hour)
-        assertEquals(30, whenAt.minute)
-        assertTrue("on a later day than the fire, not the same one", whenAt.toLocalDate().isAfter(clockMillisAsDate()))
+        assertEquals("at the same time of day", past.hour, whenAt.hour)
+        assertEquals(past.minute, whenAt.minute)
+        assertTrue("on a later day than the fire, not the same one", whenAt.toLocalDate().isAfter(now.toLocalDate()))
     }
 
     @Test
