@@ -5,16 +5,20 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.alarm.Repeat
 import com.crowleysimon.clock.data.AlarmEntity
 import com.crowleysimon.clock.data.AlarmRepository
 import com.crowleysimon.clock.data.ClockDatabase
+import com.crowleysimon.clock.di.AppModule
 import com.crowleysimon.clock.testing.FakeAlarmDao
 import com.crowleysimon.clock.testing.MutableClock
-import androidx.room.Room
+import java.time.Clock
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.TimeZone
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -111,6 +115,43 @@ class AlarmSchedulerTest {
             LocalDateTime.parse("2026-09-26T09:00").atZone(zone).toInstant().toEpochMilli(),
             weekend.triggerAtTime,
         )
+    }
+
+    @Test
+    fun `the injected clock follows the platform default zone`() = runTest {
+        val originalZone = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Europe/Paris"))
+            // The production clock, pinned to a fixed instant so only its zone
+            // can move: ZoneId.systemDefault() must be read on every call.
+            val dynamicClock = object : Clock() {
+                private val dynamic = AppModule.clock()
+
+                override fun getZone(): ZoneId = dynamic.zone
+                override fun withZone(zone: ZoneId): Clock = dynamic.withZone(zone)
+                override fun instant(): Instant = Instant.ofEpochMilli(PARIS_NOW_EPOCH)
+            }
+            val dynamicScheduler = AlarmScheduler(
+                context = context,
+                alarmManager = alarmManager,
+                repository = AlarmRepository(dao, dynamicClock),
+                clock = dynamicClock,
+            )
+            dao.rows.value = listOf(alarm("morning", 7, 30, Repeat.DAILY))
+
+            // ACTION_TIMEZONE_CHANGED has moved the platform to London.
+            TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
+            dynamicScheduler.scheduleAll()
+
+            assertEquals(
+                "07:30 must follow the new zone instead of the clock's creation zone",
+                LocalDateTime.parse("2026-09-21T07:30")
+                    .atZone(ZoneId.of("Europe/London")).toInstant().toEpochMilli(),
+                scheduled().single().triggerAtTime,
+            )
+        } finally {
+            TimeZone.setDefault(originalZone)
+        }
     }
 
     @Test
