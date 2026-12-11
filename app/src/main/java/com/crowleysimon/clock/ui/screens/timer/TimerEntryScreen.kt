@@ -15,6 +15,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,11 +54,12 @@ fun TimerEntryScreen(
     connection: ClockConnection,
     navigator: Navigator,
 ) {
-    // The digits are visit state: `remember`, not `rememberSaveable`. The
-    // root's saveable state holder keeps focus/selection memory across
-    // push/pop cycles, but restored digits made a lone Call reopen the last
-    // visit's duration, and OK then started a timer nobody typed.
-    var input by remember { mutableStateOf(DurationInput()) }
+    // The digits are visit state: `rememberSaveable` keeps a typed duration
+    // across a configuration change, while the root's SaveableStateHolder
+    // drops a popped screen's saved state so the next visit starts fresh.
+    var input by rememberSaveable(stateSaver = DurationInputSaver) {
+        mutableStateOf(DurationInput())
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
@@ -139,6 +142,12 @@ fun TimerEntryScreen(
         )
     }
 }
+
+/** Saves the typed digits (and nothing else) for [rememberSaveable]. */
+private val DurationInputSaver = Saver<DurationInput, String>(
+    save = { it.digits.joinToString("") },
+    restore = { digits -> DurationInput(digits.map { it - '0' }) },
+)
 
 /** Right-aligned digits (`1:23` / `1:00:00`) framed in a subtle card with unit labels beneath. */
 @Composable

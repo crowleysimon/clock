@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocusable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -146,6 +147,31 @@ class TimerEntryScreenTest {
         press(listOf(Key.One, Key.Two, Key.Three))
 
         composeRule.onNodeWithText("1:23").assertIsDisplayed()
+    }
+
+    @Test
+    fun typedDigitsSurviveInstanceStateRestore() {
+        navigator.push(Screen.TimerEntry)
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
+            CompositionLocalProvider(LocalClock provides clock) {
+                ClockTheme {
+                    TimerEntryScreen(connection = connection, navigator = navigator)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        press(listOf(Key.One, Key.Two, Key.Three))
+        composeRule.onNodeWithText("1:23").assertIsDisplayed()
+
+        // A configuration change saves and restores the composition's saveable
+        // state, just as the root's SaveableStateHolder does for the real screen.
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("1:23").assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.hint_start)).assertIsDisplayed()
     }
 
     @Test
