@@ -11,9 +11,11 @@ import kotlinx.coroutines.launch
 
 /**
  * Re-schedules every enabled alarm and the earliest running timer after a
- * reboot (pending intents do not survive one). The injected application scope
- * runs the coroutine, while [goAsync] keeps the process alive until it
- * completes on a cold boot; the pending result is finished afterwards.
+ * reboot (pending intents do not survive one). Persisted snoozes are passed
+ * to the wholesale re-arm so a snoozed fire is not cancelled and lost. The
+ * injected application scope runs the coroutine, while [goAsync] keeps the
+ * process alive until it completes on a cold boot; the pending result is
+ * finished afterwards.
  */
 @AndroidEntryPoint
 class BootReceiver : BroadcastReceiver() {
@@ -28,7 +30,7 @@ class BootReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         scope.launch {
             try {
-                scheduler.scheduleAll()
+                scheduler.scheduleAll(timerStore.loadSnoozes())
                 scheduler.scheduleTimer(timerStore.load().minByOrNull { it.endsAt })
             } finally {
                 pendingResult.finish()
