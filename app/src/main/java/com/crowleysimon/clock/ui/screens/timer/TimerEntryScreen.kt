@@ -144,7 +144,7 @@ fun TimerEntryScreen(
 }
 
 /** Saves the typed digits (and nothing else) for [rememberSaveable]. */
-private val DurationInputSaver = Saver<DurationInput, String>(
+internal val DurationInputSaver = Saver<DurationInput, String>(
     save = { it.digits.joinToString("") },
     restore = { digits -> DurationInput(digits.map { it - '0' }) },
 )

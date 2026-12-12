@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import com.crowleysimon.clock.alarm.AlarmRules
 import com.crowleysimon.clock.alarm.Repeat
 import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.clock.timer.DurationInput
+import com.crowleysimon.clock.ui.screens.timer.DurationInputSaver
 import com.crowleysimon.clock.ui.UnitLabelledDigits
 import com.crowleysimon.family.ui.components.Hint
 import com.crowleysimon.family.ui.components.HintBar
@@ -77,19 +79,15 @@ fun AlarmEditScreen(
         alarmId?.let { id -> alarms.firstOrNull { it.id == id } }
     }
 
-    // The editor's digits, pristine flag and repeat are visit state:
-    // `remember`, not `rememberSaveable`. ClockRoot keeps a SaveableStateProvider
-    // per screen, so saveable state survived the pop: the next New alarm
-    // reopened on the last visit's time and repeat (and an abandoned edit came
-    // back too) instead of the 07:00/Once defaults. `initialized` is part of
-    // the same visit, or a restored true would skip loading an existing alarm
-    // into the fresh entry.
-    var initialized by remember { mutableStateOf(alarmId == null) }
+    // Visit state: rememberSaveable keeps typed edits across configuration
+    // changes while ClockRoot evicts popped screens from SaveableStateHolder
+    // so a freshly pushed New alarm still starts on 07:00 / Once.
+    var initialized by rememberSaveable { mutableStateOf(alarmId == null) }
     // True while the face still shows only the programmatic seed (the 07:00
     // default for a new alarm, the stored time for an edit): the first digit
     // pressed then replaces the seed rather than appending to it.
-    var pristine by remember { mutableStateOf(alarmId == null) }
-    var input by remember {
+    var pristine by rememberSaveable { mutableStateOf(alarmId == null) }
+    var input by rememberSaveable(stateSaver = DurationInputSaver) {
         mutableStateOf(
             if (alarmId == null) {
                 DurationInput(AlarmRules.digits(AlarmRules.DEFAULT_HOUR, AlarmRules.DEFAULT_MINUTE))
@@ -98,7 +96,7 @@ fun AlarmEditScreen(
             },
         )
     }
-    var repeat by remember { mutableStateOf(Repeat.ONCE.name) }
+    var repeat by rememberSaveable { mutableStateOf(Repeat.ONCE.name) }
 
     LaunchedEffect(existing?.id) {
         if (!initialized && existing != null) {
