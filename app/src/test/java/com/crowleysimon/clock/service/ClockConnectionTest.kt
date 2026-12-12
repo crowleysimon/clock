@@ -72,4 +72,29 @@ class ClockConnectionTest {
             context.launched.map { it.action },
         )
     }
+
+    @Test
+    fun `a missing exact-alarm grant page falls back to notification settings`() {
+        val context = NoHandlerContext(ApplicationProvider.getApplicationContext<Context>())
+        val connection = ClockConnection(
+            context = context,
+            machine = ClockStateMachine(
+                scope = scope,
+                clock = MutableClock(nowMillis = 1_000),
+                ringer = FakeRinger(),
+                tickIntervalMs = 10,
+            ),
+        )
+
+        try {
+            connection.requestExactAlarmsGrant()
+        } catch (e: ActivityNotFoundException) {
+            fail("pressing OK let ActivityNotFoundException escape: ${e.message}")
+        }
+
+        assertEquals(
+            listOf(Settings.ACTION_APP_NOTIFICATION_SETTINGS),
+            context.launched.map { it.action },
+        )
+    }
 }

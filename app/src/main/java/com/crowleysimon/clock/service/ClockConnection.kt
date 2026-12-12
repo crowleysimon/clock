@@ -55,12 +55,15 @@ class ClockConnection(
 
     fun canScheduleExactAlarms(): Boolean = machine.canScheduleExactAlarms()
 
-    /** The exact-alarm grant row's OK: jumps to the system grant screen. */
+    /** The exact-alarm grant row's OK: jumps to the system grant screen, with safe fallback. */
     fun requestExactAlarmsGrant() {
-        context.startActivity(
-            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        val grantPage = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val resolved = grantPage.resolveActivity(context.packageManager) != null
+        if (resolved && launchActivityOrNull(grantPage)) {
+            return
+        }
+        launchActivityOrNull(notificationSettingsIntent())
     }
 
     /** Whether the app may post notifications (the row's live value). */

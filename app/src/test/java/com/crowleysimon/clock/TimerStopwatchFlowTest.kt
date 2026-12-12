@@ -802,8 +802,22 @@ class TimerStopwatchFlowTest {
         )
     }
 
+    private fun addExactAlarmGrantPage() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        shadowOf(context.packageManager).addResolveInfoForIntent(
+            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
+            ResolveInfo().apply {
+                activityInfo = ActivityInfo().apply {
+                    packageName = "com.android.settings"
+                    name = "com.android.settings.Settings\$AlarmsAndRemindersActivity"
+                }
+            },
+        )
+    }
+
     @Test
     fun okOnTheExactAlarmsRowLaunchesTheSystemGrantScreen() {
+        addExactAlarmGrantPage()
         openSettings()
         repeat(2) { press(KeyEvent.KEYCODE_DPAD_DOWN) } // row 3
         assertTrue(present("3 Exact alarms:", substring = true))
@@ -912,6 +926,7 @@ class TimerStopwatchFlowTest {
         // 3/4/5 -> the permission rows' actions; clear the launch-time request
         // so nextStartedActivity is the press's own intent.
         appShadow.clearNextStartedActivities()
+        addExactAlarmGrantPage()
         press(digit(3))
         assertEquals(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, appShadow.nextStartedActivity?.action)
         press(digit(4))

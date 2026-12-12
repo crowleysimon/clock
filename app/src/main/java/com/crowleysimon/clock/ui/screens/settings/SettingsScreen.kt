@@ -5,14 +5,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.crowleysimon.clock.R
 import com.crowleysimon.clock.service.ClockConnection
@@ -45,9 +51,22 @@ fun SettingsScreen(
     val themeMode by connection.themeMode.collectAsStateWithLifecycle()
     val hasAppearanceOverride by connection.hasAppearanceOverride.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableIntStateOf(0) }
-    val exactGranted = connection.canScheduleExactAlarms()
-    val notificationsGranted = connection.notificationsGranted()
-    val fsiGranted = connection.canUseFullScreenIntent()
+    var exactGranted by remember { mutableStateOf(connection.canScheduleExactAlarms()) }
+    var notificationsGranted by remember { mutableStateOf(connection.notificationsGranted()) }
+    var fsiGranted by remember { mutableStateOf(connection.canUseFullScreenIntent()) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, connection) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                exactGranted = connection.canScheduleExactAlarms()
+                notificationsGranted = connection.notificationsGranted()
+                fsiGranted = connection.canUseFullScreenIntent()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val hintStyleNames = listOf(
         stringResource(R.string.hint_style_default),
