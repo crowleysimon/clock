@@ -349,6 +349,24 @@ class AlarmSchedulingFlowTest {
     }
 
     @Test
+    fun activityRecreationPreservesEditedAlarmTimeAndRepeat() {
+        press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms tab
+        press(KeyEvent.KEYCODE_CALL) // New alarm
+        assertTrue(pumpUntil { present("07:00") })
+
+        typeTime(0, 6, 4, 5)
+        assertTrue("0645 reads as 06:45", present("06:45"))
+        press(KeyEvent.KEYCODE_DPAD_RIGHT) // Once -> Daily
+        assertTrue("repeat moved to Daily", pumpUntil { present("Daily") })
+
+        composeRule.activityRule.scenario.recreate()
+        settle()
+
+        assertTrue("edited time 06:45 survived recreation", pumpUntil { present("06:45") })
+        assertTrue("edited repeat Daily survived recreation", pumpUntil { present("Daily") })
+    }
+
+    @Test
     fun togglingAnAlarmOffCancelsItsPendingFire() {
         val id = "dawn"
         seed(alarm(id, 6, 0, enabled = false))
