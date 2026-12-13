@@ -30,9 +30,9 @@ class AlarmScheduler(
 ) {
     /**
      * (Re)schedules every enabled alarm after cancelling all pending fires.
-     * [snoozeUntil] entries survive this wholesale re-arm: an alarm's pending
-     * fire is min(nextFire, snooze) — a snoozed ONCE alarm that was disabled
-     * at fire time still rings at its snooze time.
+     * [snoozeUntil] entries survive this wholesale re-arm: a pending snooze
+     * always takes precedence over the alarm's ordinary next fire (a snoozed
+     * ONCE alarm that was disabled at fire time still rings at its snooze time).
      */
     suspend fun scheduleAll(snoozeUntil: Map<String, Long> = emptyMap(), zone: ZoneId = clock.zone) {
         val now = ZonedDateTime.ofInstant(Instant.ofEpochMilli(clock.millis()), zone)
@@ -41,15 +41,12 @@ class AlarmScheduler(
             alarmManager.cancel(firePendingIntent(alarm.id))
         }
         for (alarm in alarms) {
-            val next = AlarmRules.nextFire(alarm.hour, alarm.minute, alarm.repeatValue(), now)
             val snoozedAt = snoozeUntil[alarm.id]
             val fireAt = when {
-                next != null && snoozedAt != null -> minOf(next, snoozedAt)
-                next != null -> next
                 snoozedAt != null -> snoozedAt
+                alarm.enabled -> AlarmRules.nextFire(alarm.hour, alarm.minute, alarm.repeatValue(), now) ?: continue
                 else -> continue
             }
-            if (!alarm.enabled && snoozedAt == null) continue
             scheduleFire(alarm.id, fireAt)
         }
     }
