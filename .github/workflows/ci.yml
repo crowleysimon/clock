@@ -29,6 +29,14 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Robolectric jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: robolectric-m2-${{ runner.os }}-${{ hashFiles('**/libs.versions.toml') }}
+          restore-keys: |
+            robolectric-m2-${{ runner.os }}-
+
       # Lint and unit tests run as separate invocations: co-running K2 FIR
       # analysis with test sources can intermittently crash.
       - name: Lint
@@ -36,6 +44,8 @@ jobs:
         run: ./gradlew :app:lintDebug --console=plain
 
       - name: Unit tests
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
         working-directory: clock
         run: ./gradlew :app:testDebugUnitTest --console=plain
 

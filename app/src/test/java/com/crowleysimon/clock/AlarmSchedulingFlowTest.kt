@@ -302,7 +302,13 @@ class AlarmSchedulingFlowTest {
         typeTime(0, 6, 4, 5)
         assertTrue("0645 reads as 06:45", present("06:45"))
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        settle()
+        assertTrue(
+            "the edited alarm must be persisted and armed",
+            pumpUntil {
+                val id = runBlocking { repository.snapshot().singleOrNull()?.id }
+                id != null && fireFor(id) != null
+            },
+        )
 
         val id = runBlocking { repository.snapshot().single().id }
         val fire = fireFor(id)
