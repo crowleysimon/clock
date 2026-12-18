@@ -179,6 +179,9 @@ fun SettingsScreen(
         }
     }
     val numbered = rows.mapIndexed { index, row -> index to row }
+    val activate: (SettingsRow) -> Unit = { row ->
+        row.action?.invoke() ?: row.adjust?.invoke(1)
+    }
 
     LaunchedEffect(numbered.size) {
         selected = selected.coerceIn(0, numbered.lastIndex.coerceAtLeast(0))
@@ -191,7 +194,7 @@ fun SettingsScreen(
             keyOf = { (_, row) -> row.key },
             selectedIndex = selected,
             onSelectedIndexChange = { selected = it },
-            onConfirm = { (_, row) -> row.action?.invoke() },
+            onConfirm = { (_, row) -> activate(row) },
             numberedItems = numbered.size.coerceAtMost(9),
             modifier = Modifier.weight(1f),
             onHorizontal = { direction ->
@@ -208,7 +211,7 @@ fun SettingsScreen(
                 focused = focused,
                 shortcutNumber = shortcutNumberFor(index),
                 hideShortcutSemantics = true,
-                onClick = item.action,
+                onClick = { activate(item) },
             ) {
                 Text(
                     text = item.text,

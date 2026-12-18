@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
@@ -252,5 +253,59 @@ class SettingsScreenTest {
         composeRule.onNodeWithText(str(R.string.settings_follow_family), substring = true)
             .assertDoesNotExist()
         assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
+    }
+
+    @Test
+    fun `OK on the theme row cycles auto light dark and wraps`() {
+        setSettingsScreen()
+
+        composeRule.onNodeWithText("1 Theme: Auto", substring = true).assertIsDisplayed()
+        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
+
+        press(Key.DirectionCenter)
+        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Light", substring = true), timeoutMillis = 5_000)
+        assertEquals(ThemeMode.LIGHT, machine.themeMode.value)
+
+        press(Key.DirectionCenter)
+        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Dark", substring = true), timeoutMillis = 5_000)
+        assertEquals(ThemeMode.DARK, machine.themeMode.value)
+
+        press(Key.DirectionCenter)
+        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Auto", substring = true), timeoutMillis = 5_000)
+        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
+    }
+
+    @Test
+    fun `digit shortcuts cycle adjustable rows`() {
+        setSettingsScreen()
+
+        press(Key.One)
+        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Light", substring = true), timeoutMillis = 5_000)
+        assertEquals(ThemeMode.LIGHT, machine.themeMode.value)
+
+        press(Key.Two)
+        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 10 minutes", substring = true), timeoutMillis = 5_000)
+        assertEquals(10L, machine.snoozeMinutes.value)
+
+        press(Key.Six)
+        composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Compact", substring = true), timeoutMillis = 5_000)
+        assertEquals(HintBarStyle.COMPACT, machine.hintBarStyle.value)
+    }
+
+    @Test
+    fun `tapping adjustable rows cycles their values`() {
+        setSettingsScreen()
+
+        composeRule.onNodeWithText("1 Theme: Auto", substring = true).performClick()
+        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Light", substring = true), timeoutMillis = 5_000)
+        assertEquals(ThemeMode.LIGHT, machine.themeMode.value)
+
+        composeRule.onNodeWithText("2 Snooze length: 5 minutes", substring = true).performClick()
+        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 10 minutes", substring = true), timeoutMillis = 5_000)
+        assertEquals(10L, machine.snoozeMinutes.value)
+
+        composeRule.onNodeWithText("6 Hint bar: Default", substring = true).performClick()
+        composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Compact", substring = true), timeoutMillis = 5_000)
+        assertEquals(HintBarStyle.COMPACT, machine.hintBarStyle.value)
     }
 }
