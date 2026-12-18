@@ -121,7 +121,7 @@ class TimerScreenTest {
         setRoot()
 
         composeRule.onNodeWithText("New timer").assertIsDisplayed()
-        composeRule.onNodeWithText("Timer · 1:00").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
     }
 
     @Test
@@ -174,7 +174,7 @@ class TimerScreenTest {
         val timer = machine.timers.value.single()
         assertEquals(83_000L, timer.durationMs)
         assertEquals(84_000L, timer.endsAt)
-        composeRule.onNodeWithText("Timer · 1:23").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Timer · 1:23").assertIsDisplayed()
     }
 
     @Test
@@ -187,8 +187,28 @@ class TimerScreenTest {
         composeRule.onNodeWithText("Cancel timer").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Timer · 1:00").assertDoesNotExist()
+        composeRule.onNodeWithText("1 Timer · 1:00").assertDoesNotExist()
         assertTrue(machine.timers.value.isEmpty())
+    }
+
+    @Test
+    fun runningTimerRowsAreNumberedAndDigitShortcutCancelsFirstTimer() {
+        val firstId = machine.startTimer(60_000)
+        val secondId = machine.startTimer(120_000)
+        setRoot()
+
+        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
+        composeRule.onNodeWithText("2 Timer · 2:00").assertIsDisplayed()
+
+        press(Key.One)
+
+        composeRule.onNodeWithText("Cancel timer?").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel timer").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(secondId), machine.timers.value.map { it.id })
+        assertFalse(machine.timers.value.any { it.id == firstId })
+        composeRule.onNodeWithText("1 Timer · 2:00").assertIsDisplayed()
     }
 
     @Test

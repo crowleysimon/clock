@@ -50,14 +50,20 @@ import com.crowleysimon.family.ui.components.EmptyState
 import com.crowleysimon.family.ui.components.FocusableRow
 import com.crowleysimon.family.ui.components.Hint
 import com.crowleysimon.family.ui.components.HintBar
+import com.crowleysimon.family.ui.components.Keycap
 import com.crowleysimon.family.ui.icons.FamilyIcons
+import com.crowleysimon.family.ui.input.numberedLabel
 import com.crowleysimon.clock.ui.format.Formatters
 import com.crowleysimon.clock.ui.format.nowTicker
 import com.crowleysimon.clock.ui.nav.Navigator
 import com.crowleysimon.clock.ui.nav.Screen
 
-/** One row in the Timers tab: the "New timer" row (`timer == null`) or a running one. */
-data class TimerRow(val timer: TimerState?)
+/**
+ * One row in the Timers tab: the "New timer" row (`timer == null`, carrying no
+ * number) or a running timer plus the 0-based position that both prints its
+ * `1`-`9` label and picks it out of the digit shortcuts.
+ */
+data class TimerRow(val timer: TimerState?, val position: Int = -1)
 
 /**
  * The Timers tab: "New timer" first, then running rows (label · remaining,
@@ -80,7 +86,7 @@ fun TimerScreen(
     val listFocus = remember { FocusRequester() }
 
     val rows = remember(timers) {
-        listOf(TimerRow(null)) + timers.map { TimerRow(it) }
+        listOf(TimerRow(null)) + timers.mapIndexed { index, timer -> TimerRow(timer, index) }
     }
     LaunchedEffect(rows.size) {
         selected = selected.coerceIn(0, rows.lastIndex)
@@ -103,6 +109,9 @@ fun TimerScreen(
                 selectedIndex = selected,
                 onSelectedIndexChange = { selected = it },
                 onConfirm = activate,
+                numberedItems = timers.size.coerceAtMost(9),
+                // Row 0 is the unnumbered "New timer" row, so digit 1 is timer 1.
+                firstNumberedIndex = 1,
                 modifier = if (timers.isEmpty()) Modifier.fillMaxWidth() else Modifier.weight(1f),
                 focusRequester = listFocus,
             ) { row, focused ->
@@ -142,43 +151,50 @@ fun TimerScreen(
                         } else {
                             0f
                         }
-                        val semantic = rowText(remaining)
-                        Column(
+                        val semantic = numberedLabel(row.position, rowText(remaining))
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clearAndSetSemantics { text = AnnotatedString(semantic) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.timer_row_label),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = Formatters.countdown(remaining),
-                                    style = MaterialTheme.typography.headlineSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
+                            if (row.position in 0..8) {
+                                Keycap(label = (row.position + 1).toString())
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.timer_row_label),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = Formatters.countdown(remaining),
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LinearWavyProgressIndicator(
+                                    progress = { fraction },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(10.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    amplitude = { 0.8f },
+                                    wavelength = 20.dp,
+                                    waveSpeed = 12.dp,
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            LinearWavyProgressIndicator(
-                                progress = { fraction },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(10.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                amplitude = { 0.8f },
-                                wavelength = 20.dp,
-                                waveSpeed = 12.dp,
-                            )
                         }
                     }
                 }

@@ -116,12 +116,12 @@ class TimerScreenRenderTest {
         machine.startTimer(90_000) // 1:30 from now (1_000)
         setTimersScreen()
 
-        composeRule.onNodeWithText("Timer · 1:30").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Timer · 1:30").assertIsDisplayed()
         composeRule.runOnIdle { clock.nowMillis = 31_000 } // 30s elapsed
 
-        composeRule.waitUntilAtLeastOneExists(hasText("Timer · 1:00"), timeoutMillis = 5_000)
-        composeRule.onNodeWithText("Timer · 1:00").assertIsDisplayed()
-        composeRule.onNodeWithText("Timer · 1:30").assertDoesNotExist()
+        composeRule.waitUntilAtLeastOneExists(hasText("1 Timer · 1:00"), timeoutMillis = 5_000)
+        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Timer · 1:30").assertDoesNotExist()
     }
 
     @Test
@@ -130,8 +130,8 @@ class TimerScreenRenderTest {
         machine.startTimer(30_000)
         setTimersScreen()
 
-        composeRule.onNodeWithText("Timer · 0:30").assertIsDisplayed()
-        composeRule.onNodeWithText("Timer · 1:00").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
+        composeRule.onNodeWithText("2 Timer · 0:30").assertIsDisplayed()
         assertEquals(2, machine.timers.value.size)
     }
 
@@ -156,7 +156,7 @@ class TimerScreenRenderTest {
         composeRule.onNodeWithText(str(R.string.timer_cancel_confirm)).performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Timer · 1:00").assertDoesNotExist()
+        composeRule.onNodeWithText("1 Timer · 1:00").assertDoesNotExist()
         assertTrue(machine.timers.value.isEmpty())
     }
 
@@ -171,7 +171,7 @@ class TimerScreenRenderTest {
         ).performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Timer · 1:00").assertIsDisplayed()
+        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
         assertEquals(1, machine.timers.value.size)
     }
 
