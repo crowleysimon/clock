@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.data.AlarmRepository
+import com.crowleysimon.clock.stopwatch.StopwatchState
 import com.crowleysimon.clock.testing.FakeAlarmDao
 import com.crowleysimon.clock.testing.FakeRinger
 import com.crowleysimon.clock.testing.MutableClock
@@ -21,9 +22,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -45,6 +48,7 @@ class TimerPersistenceHarnessTest {
     private val dao = FakeAlarmDao()
     private val alarmManager: AlarmManager = context.getSystemService(AlarmManager::class.java)
     private lateinit var storeScope: CoroutineScope
+    private lateinit var dataStore: DataStore<Preferences>
     private lateinit var store: TimerStore
     private lateinit var scheduler: AlarmScheduler
     private val machineScopes = mutableListOf<CoroutineScope>()
@@ -53,7 +57,7 @@ class TimerPersistenceHarnessTest {
     fun setUp() {
         ShadowAlarmManager.reset()
         storeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val dataStore: DataStore<Preferences> = PreferenceDataStoreFactory.create(scope = storeScope) {
+        dataStore = PreferenceDataStoreFactory.create(scope = storeScope) {
             context.cacheDir.resolve("timer-store-${UUID.randomUUID()}.preferences_pb")
         }
         store = TimerStore(dataStore)
@@ -202,6 +206,87 @@ class TimerPersistenceHarnessTest {
                 savedIntent(it.operation).action == AlarmScheduler.ACTION_FIRE_TIMER &&
                     it.triggerAtTime == NOW + 10_000
             },
+        )
+    }
+
+    @Test
+    fun stopwatchSurvivesProcessDeath() {
+        val original = newMachine()
+        original.stopwatchStart()
+        clock.nowMillis = NOW + 5_000
+        original.stopwatchLap()
+        val expectedRunning = StopwatchState(
+            baseMs = 0L,
+            startedAt = NOW,
+            running = true,
+            laps = listOf(5_000L),
+        )
+        assertTrue(
+            "running stopwatch and lap reached the store",
+            pumpUntil {
+                runBlocking { dataStore.data.first() }
+                    .asMap()
+                    .values
+                    .any { it.toString().contains("5000") }
+            },
+        )
+
+        killProcess()
+        val restored = newMachine()
+
+        assertTrue(
+            "running stopwatch, startedAt, baseMs, and laps survive process death",
+            pumpUntil { restored.stopwatch.value == expectedRunning },
+        )
+        assertTrue(
+            "running signal reflects the restored stopwatch",
+            pumpUntil { restored.running.value == RunningInfo(stopwatchElapsedMs = 5_000L) },
+        )
+
+        clock.nowMillis = NOW + 12_000
+        restored.stopwatchPause()
+        val expectedPaused = StopwatchState(
+            baseMs = 12_000L,
+            startedAt = null,
+            running = false,
+            laps = listOf(5_000L),
+        )
+        assertTrue(
+            "paused stopwatch reached the store",
+            pumpUntil {
+                runBlocking { dataStore.data.first() }
+                    .asMap()
+                    .values
+                    .any { it.toString().contains("12000") }
+            },
+        )
+
+        killProcess()
+        val afterPause = newMachine()
+
+        assertTrue(
+            "paused stopwatch and laps survive process death",
+            pumpUntil { afterPause.stopwatch.value == expectedPaused },
+        )
+        assertNull("paused stopwatch is not running", afterPause.running.value)
+
+        afterPause.stopwatchReset()
+        assertTrue(
+            "reset clears the persisted stopwatch from disk",
+            pumpUntil { runBlocking { dataStore.data.first() }.asMap().isEmpty() },
+        )
+
+        killProcess()
+        val afterReset = newMachine()
+        val marker = afterReset.startTimer(durationMs = 30_000)
+        assertTrue(
+            "fresh machine completed its init load",
+            pumpUntil { runBlocking { store.load() }.any { it.id == marker } },
+        )
+        assertEquals(
+            "reset stopwatch stays zeroed after process death",
+            StopwatchState(),
+            afterReset.stopwatch.value,
         )
     }
 

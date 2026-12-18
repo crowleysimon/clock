@@ -142,6 +142,12 @@ class ClockStateMachine(
     /** False until the init load has merged the persisted timers. */
     private var timersRestored = false
 
+    /** False until the init load has merged the persisted stopwatch. */
+    private var stopwatchRestored = false
+
+    /** True if the user mutated the stopwatch before the async restore finished. */
+    private var stopwatchMutatedBeforeRestore = false
+
     private fun triggerTick() {
         tickTrigger.trySend(Unit)
     }
@@ -190,6 +196,14 @@ class ClockStateMachine(
                 _timers.update { current ->
                     // A timer started before the load finished stays listed.
                     (restored + current).distinctBy { it.id }
+                }
+                val restoredStopwatch = store.loadStopwatch()
+                if (restoredStopwatch != null && !stopwatchMutatedBeforeRestore) {
+                    _stopwatch.value = restoredStopwatch
+                }
+                stopwatchRestored = true
+                if (stopwatchMutatedBeforeRestore) {
+                    persistStopwatch()
                 }
                 timersRestored = true
                 persistTimers()
@@ -325,9 +339,11 @@ class ClockStateMachine(
 
     /** Freezes the current run into the base; ignored while paused. */
     fun stopwatchPause() {
+        val wasRunning = _stopwatch.value.running
         _stopwatch.update { current ->
             if (current.running) StopwatchRules.paused(current, clock.millis()) else current
         }
+        if (wasRunning) persistStopwatch()
         recomputeRunning()
         triggerTick()
     }
@@ -340,20 +356,25 @@ class ClockStateMachine(
 
     /** Appends the total elapsed as a lap; ignored while paused. */
     fun stopwatchLap() {
+        val wasRunning = _stopwatch.value.running
         _stopwatch.update { current ->
             if (current.running) StopwatchRules.lapped(current, clock.millis()) else current
         }
+        if (wasRunning) persistStopwatch()
     }
 
     /** Zeroes the elapsed time and clears the laps. */
     fun stopwatchReset() {
         _stopwatch.update { StopwatchRules.reset(it) }
+        persistStopwatch()
         recomputeRunning()
         triggerTick()
     }
 
     private inline fun runStopwatchIf(transform: (StopwatchState) -> StopwatchState) {
+        val wasRunning = _stopwatch.value.running
         _stopwatch.update { current -> if (current.running) current else transform(current) }
+        if (!wasRunning) persistStopwatch()
         recomputeRunning()
     }
 
@@ -512,6 +533,21 @@ class ClockStateMachine(
         if (!timersRestored) return
         val timers = _timers.value
         scope.launch { store.save(timers) }
+    }
+
+    /**
+     * Persists the stopwatch state after a start, pause, resume, lap, or reset.
+     * A mutation made before the init load returns waits for restore so it
+     * cannot be overwritten by stale disk state.
+     */
+    private fun persistStopwatch() {
+        val store = timerStore ?: return
+        if (!stopwatchRestored) {
+            stopwatchMutatedBeforeRestore = true
+            return
+        }
+        val state = _stopwatch.value
+        scope.launch { store.saveStopwatch(state) }
     }
 
     /** Arms the single AlarmManager fire at the earliest timer still counting down. */
