@@ -14,6 +14,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
@@ -30,6 +34,8 @@ import com.crowleysimon.family.ui.components.FocusableRow
 import com.crowleysimon.family.ui.components.Hint
 import com.crowleysimon.family.ui.components.HintBar
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.input.isInitialPress
+import com.crowleysimon.family.ui.input.numberShortcut
 import com.crowleysimon.family.ui.input.numberedSemantics
 import com.crowleysimon.family.ui.input.shortcutNumberFor
 import com.crowleysimon.clock.ui.nav.Navigator
@@ -187,7 +193,23 @@ fun SettingsScreen(
         selected = selected.coerceIn(0, numbered.lastIndex.coerceAtLeast(0))
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    val numberedItems = numbered.size.coerceAtMost(9)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val number = event.key.numberShortcut() ?: return@onPreviewKeyEvent false
+                if (!isInitialPress(event.nativeKeyEvent.repeatCount)) return@onPreviewKeyEvent true
+                if (number > numberedItems) return@onPreviewKeyEvent false
+                val row = numbered.getOrNull(number - 1)?.second ?: return@onPreviewKeyEvent false
+                selected = number - 1
+                // Digits select adjustable rows (Left/Right then adjusts once);
+                // action rows still run their action immediately.
+                row.action?.invoke()
+                true
+            },
+    ) {
         ScreenHeader(title = stringResource(R.string.settings_title))
         DpadList(
             items = numbered,
@@ -195,7 +217,7 @@ fun SettingsScreen(
             selectedIndex = selected,
             onSelectedIndexChange = { selected = it },
             onConfirm = { (_, row) -> activate(row) },
-            numberedItems = numbered.size.coerceAtMost(9),
+            numberedItems = numberedItems,
             modifier = Modifier.weight(1f),
             onHorizontal = { direction ->
                 val adjust = numbered.getOrNull(selected)?.second?.adjust

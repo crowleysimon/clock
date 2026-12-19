@@ -276,18 +276,28 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun `digit shortcuts cycle adjustable rows`() {
+    fun `digit shortcuts select adjustable rows without adjusting them`() {
         setSettingsScreen()
 
+        // A digit only moves selection; a following Right adjusts exactly once.
         press(Key.One)
+        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Auto", substring = true), timeoutMillis = 5_000)
+        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
+        press(Key.DirectionRight)
         composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Light", substring = true), timeoutMillis = 5_000)
         assertEquals(ThemeMode.LIGHT, machine.themeMode.value)
 
         press(Key.Two)
+        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 5 minutes", substring = true), timeoutMillis = 5_000)
+        assertEquals(5L, machine.snoozeMinutes.value)
+        press(Key.DirectionRight)
         composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 10 minutes", substring = true), timeoutMillis = 5_000)
         assertEquals(10L, machine.snoozeMinutes.value)
 
         press(Key.Six)
+        composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Default", substring = true), timeoutMillis = 5_000)
+        assertEquals(HintBarStyle.DEFAULT, machine.hintBarStyle.value)
+        press(Key.DirectionRight)
         composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Compact", substring = true), timeoutMillis = 5_000)
         assertEquals(HintBarStyle.COMPACT, machine.hintBarStyle.value)
     }
