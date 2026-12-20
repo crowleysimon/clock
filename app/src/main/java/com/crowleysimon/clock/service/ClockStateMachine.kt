@@ -321,8 +321,7 @@ class ClockStateMachine(
         val ringing = _ringing.value
         if (ringing != null && !ringing.isAlarm && ringing.id == id) {
             ringer.stop()
-            _ringing.value = null
-            promotePendingAlarm()
+            clearOrPromoteRinging()
         }
         recomputeRunning()
         triggerTick()
@@ -382,7 +381,6 @@ class ClockStateMachine(
     fun dismissRinging() {
         val ringing = _ringing.value ?: return
         ringer.stop()
-        _ringing.value = null
         if (ringing.isAlarm) {
             // Dismissal side effects (Review Focus 6: ONCE alarms auto-disable
             // so they don't re-fire) ride on the room store + scheduler.
@@ -402,7 +400,7 @@ class ClockStateMachine(
             persistTimers()
             scheduleTimerAlarm()
         }
-        promotePendingAlarm()
+        clearOrPromoteRinging()
         recomputeRunning()
         publishStatus()
         triggerTick()
@@ -417,7 +415,6 @@ class ClockStateMachine(
         val ringing = _ringing.value ?: return
         if (!ringing.isAlarm) return
         ringer.stop()
-        _ringing.value = null
         val sched = scheduler
         if (sched != null) {
             scope.launch {
@@ -434,7 +431,7 @@ class ClockStateMachine(
                 publishStatus()
             }
         }
-        promotePendingAlarm()
+        clearOrPromoteRinging()
         triggerTick()
     }
 
@@ -498,11 +495,20 @@ class ClockStateMachine(
         }
     }
 
-    /** Moves the earliest queued fire into the slot if nothing rings. */
-    private fun promotePendingAlarm() {
-        if (_ringing.value != null) return
-        val next = _pendingAlarmIds.removeFirstOrNull() ?: return
-        startRingingAlarm(next)
+    /**
+     * Promotes the earliest queued alarm directly into the ringing slot, or
+     * clears the slot to null when the queue is empty. Replacing the slot in
+     * one transition avoids transiently emitting null, which would make
+     * RingingActivity finish() and ClockService drop the ringing notification
+     * while the queued alarm still needs to ring.
+     */
+    private fun clearOrPromoteRinging() {
+        val next = _pendingAlarmIds.removeFirstOrNull()
+        if (next != null) {
+            startRingingAlarm(next)
+        } else {
+            _ringing.value = null
+        }
     }
 
     private fun tick() {
