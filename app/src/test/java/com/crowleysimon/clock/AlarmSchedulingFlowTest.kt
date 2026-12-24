@@ -165,7 +165,8 @@ class AlarmSchedulingFlowTest {
 
     /** The single armed fire for [id], or null if that alarm has nothing armed. */
     private fun fireFor(id: String) = scheduled().firstOrNull {
-        savedIntent(it.operation).getStringExtra(AlarmScheduler.EXTRA_ALARM_ID) == id
+        it.operation?.let(::shadowOf)?.savedIntent?.data?.host == "alarm" &&
+            it.operation.let(::shadowOf).savedIntent.data?.lastPathSegment == id
     }
 
     private fun at(triggerAtTime: Long): ZonedDateTime =
@@ -271,10 +272,16 @@ class AlarmSchedulingFlowTest {
         assertTrue("the editor opened on the 07:00 default", present("07:00"))
         press(KeyEvent.KEYCODE_DPAD_CENTER) // save
 
-        val id = runBlocking { repository.snapshot().single().id }
+        var id: String? = null
+        assertTrue("saving persisted and armed exactly one alarm", pumpUntil {
+            val saved = runBlocking { repository.snapshot() }.singleOrNull()
+            id = saved?.id
+            saved != null && fireFor(checkNotNull(saved.id)) != null
+        })
+        val savedId = checkNotNull(id)
         assertTrue("the saved alarm is listed", pumpUntil { present(onceRow(7, 0)) })
 
-        val fire = fireFor(id)
+        val fire = fireFor(savedId)
         assertNotNull("saving an alarm must arm a real AlarmManager fire", fire)
         fire!!
         assertEquals("an alarm is a real-time wakeup, not an elapsed-realtime one", AlarmManager.RTC_WAKEUP, fire.type)
@@ -291,7 +298,7 @@ class AlarmSchedulingFlowTest {
             ClockService::class.java.name,
             intent.component?.className,
         )
-        assertEquals("carrying the alarm id the service rings", id, intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_ID))
+        assertEquals("carrying the alarm id the service rings", savedId, intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_ID))
     }
 
     @Test
@@ -420,7 +427,7 @@ class AlarmSchedulingFlowTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue("work got armed by the wholesale re-arm", pumpUntil { fireFor("work") != null })
         awaitEnabled("dawn", enabled = false)
-        assertTrue("dawn's fire is gone", fireFor("dawn") == null)
+        assertTrue("dawn's fire is gone", pumpUntil { fireFor("dawn") == null })
 
         press(KeyEvent.KEYCODE_DPAD_DOWN)
         settle()
@@ -469,8 +476,10 @@ class AlarmSchedulingFlowTest {
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         settle()
 
+        assertTrue("the weekend repeat reached real Room", pumpUntil {
+            runBlocking { repository.snapshot().singleOrNull()?.repeat } == Repeat.WEEKENDS.name
+        })
         val id = runBlocking { repository.snapshot().single().id }
-        assertEquals("the repeat really persisted", "WEEKENDS", runBlocking { repository.findById(id)?.repeat })
 
         assertTrue(
             "a weekend alarm is armed",

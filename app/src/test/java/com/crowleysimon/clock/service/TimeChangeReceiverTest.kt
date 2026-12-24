@@ -60,6 +60,8 @@ class TimeChangeReceiverTest {
 
     @Inject lateinit var timerStore: com.crowleysimon.clock.timer.TimerStore
 
+    @Inject lateinit var scheduleStore: ScheduleStore
+
     @Inject lateinit var ringer: Ringer
 
     @Inject lateinit var appScope: kotlinx.coroutines.CoroutineScope
@@ -162,8 +164,13 @@ class TimeChangeReceiverTest {
         )
 
         machine.snoozeRinging()
-        assertTrue("the snooze fire is armed", pumpUntil { fireOf("once") != null })
-        val snoozedAt = checkNotNull(fireOf("once"))
+        var persistedSnooze: Long? = null
+        assertTrue("the snooze deadline is persisted", pumpUntil {
+            persistedSnooze = runBlocking { timerStore.loadSnoozes()["once"] }
+            persistedSnooze != null
+        })
+        val snoozedAt = checkNotNull(persistedSnooze)
+        assertTrue("the persisted snooze fire is armed", pumpUntil { fireOf("once") == snoozedAt })
 
         TimeZone.setDefault(TimeZone.getTimeZone(LONDON.id))
         context.sendBroadcast(Intent(Intent.ACTION_TIMEZONE_CHANGED))
@@ -177,10 +184,9 @@ class TimeChangeReceiverTest {
                 } == true
             },
         )
-        assertEquals(
+        assertTrue(
             "the pending snooze must survive the wholesale re-arm",
-            snoozedAt,
-            fireOf("once"),
+            pumpUntil { fireOf("once") == snoozedAt },
         )
     }
 
@@ -207,8 +213,13 @@ class TimeChangeReceiverTest {
         )
 
         machine.snoozeRinging()
-        assertTrue("the snooze fire is armed", pumpUntil { fireOf("once") != null })
-        val snoozedAt = checkNotNull(fireOf("once"))
+        var persistedSnooze: Long? = null
+        assertTrue("the snooze deadline is persisted", pumpUntil {
+            persistedSnooze = runBlocking { timerStore.loadSnoozes()["once"] }
+            persistedSnooze != null
+        })
+        val snoozedAt = checkNotNull(persistedSnooze)
+        assertTrue("the persisted snooze fire is armed", pumpUntil { fireOf("once") == snoozedAt })
         // Wait for the snooze deadline to persist to TimerStore before simulating process death.
         assertTrue(
             "the snooze deadline is persisted",
@@ -217,6 +228,7 @@ class TimeChangeReceiverTest {
 
         // Simulate Android killing Clock and starting a fresh ClockStateMachine
         // with an empty in-memory snooze map before TIMEZONE_CHANGED arrives.
+        val freshReconciler = ScheduleReconciler(scheduler, alarmRepository, scheduleStore, machineScope)
         val freshMachine = ClockStateMachine(
             scope = machineScope,
             clock = clock,
@@ -225,6 +237,7 @@ class TimeChangeReceiverTest {
             scheduler = scheduler,
             settings = settings,
             timerStore = timerStore,
+            reconciler = freshReconciler,
         )
         var rearmed = false
         appScope.launch {
@@ -233,10 +246,13 @@ class TimeChangeReceiverTest {
         }
         assertTrue("fresh machine completes time-zone re-arm", pumpUntil { rearmed })
 
-        assertEquals(
+        assertTrue(
             "07:30 daily alarm resolves in London",
-            LocalTime.of(7, 30),
-            Instant.ofEpochMilli(checkNotNull(fireOf("morning"))).atZone(LONDON).toLocalTime(),
+            pumpUntil {
+                fireOf("morning")?.let {
+                    Instant.ofEpochMilli(it).atZone(LONDON).toLocalTime() == LocalTime.of(7, 30)
+                } == true
+            },
         )
         assertEquals(
             "the persisted snooze survives a cold-process wholesale re-arm",
@@ -249,8 +265,9 @@ class TimeChangeReceiverTest {
 
     private fun fireOf(alarmId: String): Long? =
         scheduled().firstOrNull {
-            shadowOf(checkNotNull(it.operation)).savedIntent
-                .getStringExtra(AlarmScheduler.EXTRA_ALARM_ID) == alarmId
+            shadowOf(checkNotNull(it.operation)).savedIntent.data?.let { uri ->
+                uri.scheme == "clock" && uri.host == "alarm" && uri.lastPathSegment == alarmId
+            } == true
         }?.triggerAtTime
 
     private fun fireTimeIn(zone: ZoneId): LocalTime =

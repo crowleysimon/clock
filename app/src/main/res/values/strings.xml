@@ -73,6 +73,7 @@
     <string name="hint_style_default">"Default"</string>
     <string name="hint_style_compact">"Compact"</string>
     <string name="hint_style_off">"Off"</string>
+    <string name="settings_retry_scheduling">"Retry alarm scheduling (previous attempt failed)"</string>
     <string name="settings_follow_family">"Follow family"</string>
     <string name="settings_licences">"Licences"</string>
     <string name="licences_title">"Licences"</string>

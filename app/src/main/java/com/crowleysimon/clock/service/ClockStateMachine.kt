@@ -11,6 +11,7 @@ import com.crowleysimon.clock.status.ClockStatusFormatter
 import com.crowleysimon.clock.status.ClockStatusStore
 import com.crowleysimon.clock.stopwatch.StopwatchRules
 import com.crowleysimon.clock.stopwatch.StopwatchState
+import com.crowleysimon.clock.timer.DurationClock
 import com.crowleysimon.clock.timer.DurationEntry
 import com.crowleysimon.clock.timer.TimerRules
 import com.crowleysimon.clock.timer.TimerState
@@ -19,6 +20,7 @@ import java.time.Clock
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -30,29 +32,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-/**
- * The countdown notification's content: the first line is the first timer's
- * remaining or the stopwatch elapsed (whichever runs); the count/label line
- * explains what is running.
- */
 data class RunningInfo(
     val timerRemainingMs: Long? = null,
     val timerCount: Int = 0,
     val stopwatchElapsedMs: Long? = null,
 )
 
-/**
- * The clock's state machine, owning timers as timestamps only — no 1 Hz state
- * mutation. A ticker promotes expired timers to ringing (staying listed until
- * dismissed) and derives the foreground-notification signal (timers or the
- * running stopwatch). UI and ClockService observe the same StateFlows;
- * actions come from either side. The alarm store rides along as the third
- * state source: the machine caches the room list, applies the alarm actions
- * (save/toggle/delete re-arm the scheduler), and drives the ringing side
- * effects — one owner, no duplicate logic. Running timers are written to the
- * timer store and rehydrated here, with the earliest end armed in
- * AlarmManager so expiry survives the process.
- */
+/** The single owner of calendar alarms, elapsed timers, stopwatch and recovery. */
 class ClockStateMachine(
     private val scope: CoroutineScope,
     private val clock: Clock,
@@ -63,159 +49,102 @@ class ClockStateMachine(
     private val settings: SettingsStore? = null,
     private val timerStore: TimerStore? = null,
     private val statusStore: ClockStatusStore? = null,
+    internal val durations: DurationClock = DurationClock.forTestClock(clock),
+    private val reconciler: ScheduleReconciler? = null,
 ) {
     private val _timers = MutableStateFlow<List<TimerState>>(emptyList())
     val timers: StateFlow<List<TimerState>> = _timers
-
     private val _stopwatch = MutableStateFlow(StopwatchState())
     val stopwatch: StateFlow<StopwatchState> = _stopwatch
-
     private val _ringing = MutableStateFlow<RingingState?>(null)
     val ringing: StateFlow<RingingState?> = _ringing
-
-    /** The room alarm list, cached for the UI (ordered by hour, minute). */
     private val _alarms = MutableStateFlow<List<AlarmEntity>>(emptyList())
     val alarms: StateFlow<List<AlarmEntity>> = _alarms
 
     private val _snoozeMinutes = MutableStateFlow(SettingsStore.DEFAULT_SNOOZE_MINUTES)
     val snoozeMinutes: StateFlow<Long> = _snoozeMinutes
-
     private val _hintBarStyle = MutableStateFlow(HintBarStyle.DEFAULT)
     val hintBarStyle: StateFlow<HintBarStyle> = _hintBarStyle
-
     private val _themeMode = MutableStateFlow(ThemeMode.SYSTEM)
     val themeMode: StateFlow<ThemeMode> = _themeMode
-
     private val _hasAppearanceOverride = MutableStateFlow(false)
     val hasAppearanceOverride: StateFlow<Boolean> = _hasAppearanceOverride
+    val scheduleHealth: StateFlow<ScheduleHealth> = reconciler?.health ?: MutableStateFlow(ScheduleHealth())
 
-    /** Pending snoozes (alarmId → fire epoch) armed by [scheduleAll]-side calls. */
     private val _snoozeUntil = mutableMapOf<String, Long>()
     private val _clearedSnoozeIds = mutableSetOf<String>()
     private var snoozesRestored = false
-
-    /** Alarms that fired while the single ringing slot was busy, in fire order. */
-    private val _pendingAlarmIds = ArrayDeque<String>()
-
-    private suspend fun _snoozeUntilSnapshot(): Map<String, Long> {
-        ensureSnoozesLoaded()
-        return _snoozeUntil.toMap()
-    }
-
-    private suspend fun ensureSnoozesLoaded() {
-        if (snoozesRestored) return
-        val store = timerStore ?: run {
-            snoozesRestored = true
-            return
-        }
-        val persisted = store.loadSnoozes()
-        val now = clock.millis()
-        var pruned = false
-        for ((id, fireAt) in persisted) {
-            if (fireAt <= now) {
-                pruned = true
-            } else if (id !in _clearedSnoozeIds && id !in _snoozeUntil) {
-                _snoozeUntil[id] = fireAt
-            }
-        }
-        snoozesRestored = true
-        if (pruned || _clearedSnoozeIds.isNotEmpty()) {
-            _clearedSnoozeIds.clear()
-            store.saveSnoozes(_snoozeUntil.toMap())
-        }
-    }
-
-    private suspend fun persistSnoozes() {
-        val store = timerStore ?: return
-        ensureSnoozesLoaded()
-        val now = clock.millis()
-        _snoozeUntil.entries.removeIf { it.value <= now }
-        store.saveSnoozes(_snoozeUntil.toMap())
-    }
-
-    /** Non-null while a timer counts down or the stopwatch runs — start/stop foreground. */
+    private var recovery = RingingRecovery()
     private val _running = MutableStateFlow<RunningInfo?>(null)
     val running: StateFlow<RunningInfo?> = _running
-
     private val tickTrigger = Channel<Unit>(Channel.CONFLATED)
-
-    /** False until the init load has merged the persisted timers. */
-    private var timersRestored = false
-
-    /** False until the init load has merged the persisted stopwatch. */
-    private var stopwatchRestored = false
-
-    /** True if the user mutated the stopwatch before the async restore finished. */
-    private var stopwatchMutatedBeforeRestore = false
 
     private fun triggerTick() {
         tickTrigger.trySend(Unit)
     }
+    private var timersRestored = timerStore == null
+    private var stopwatchRestored = timerStore == null
+    private var stopwatchMutatedBeforeRestore = false
+    private val restored = CompletableDeferred<Unit>()
+    private val ringMutex = kotlinx.coroutines.sync.Mutex()
+    private val alarmsReady = CompletableDeferred<Unit>().apply {
+        if (alarmRepository == null) complete(Unit)
+    }
 
     init {
-        // Tick parking: 1 Hz only while something runs/rings; a parked 5 s
-        // poll covers the idle case (mutating actions recompute running
-        // synchronously, so notification start is event-driven, not ticked).
+        if (timerStore == null) restored.complete(Unit)
         scope.launch {
             while (isActive) {
                 tick()
                 val idle = _timers.value.isEmpty() && !_stopwatch.value.running && _ringing.value == null
-                val delayMs = if (idle) 5_000L else tickIntervalMs
-                withTimeoutOrNull(delayMs) {
-                    tickTrigger.receive()
-                }
+                withTimeoutOrNull(if (idle) 5_000L else tickIntervalMs) { tickTrigger.receive() }
             }
         }
         alarmRepository?.let { repo ->
             scope.launch {
                 repo.observeAll().collect { rows ->
                     _alarms.value = rows
+                    if (!alarmsReady.isCompleted) alarmsReady.complete(Unit)
                     publishStatus()
                 }
             }
         }
         settings?.let { store ->
-            scope.launch {
-                store.snoozeMinutes.collect { minutes -> _snoozeMinutes.value = minutes }
-            }
-            scope.launch {
-                store.hintBarStyle.collect { style -> _hintBarStyle.value = style }
-            }
-            scope.launch {
-                store.themeMode.collect { mode -> _themeMode.value = mode }
-            }
+            scope.launch { store.snoozeMinutes.collect { _snoozeMinutes.value = it } }
+            scope.launch { store.hintBarStyle.collect { _hintBarStyle.value = it } }
+            scope.launch { store.themeMode.collect { _themeMode.value = it } }
             scope.launch {
                 combine(store.themeModeOverride, store.hintBarStyleOverride) { theme, hint ->
                     theme != null || hint != null
-                }.collect { overridden -> _hasAppearanceOverride.value = overridden }
+                }.collect { _hasAppearanceOverride.value = it }
             }
         }
         timerStore?.let { store ->
             scope.launch {
-                val restored = store.load()
-                _timers.update { current ->
-                    // A timer started before the load finished stays listed.
-                    (restored + current).distinctBy { it.id }
-                }
-                val restoredStopwatch = store.loadStopwatch()
-                if (restoredStopwatch != null && !stopwatchMutatedBeforeRestore) {
-                    _stopwatch.value = restoredStopwatch
-                }
+                val loaded = store.load().map { TimerRules.restored(it, durations) }
+                _timers.update { current -> (loaded + current).distinctBy { it.id } }
+                val loadedStopwatch = store.loadStopwatch()?.let { StopwatchRules.restored(it, durations) }
+                if (loadedStopwatch != null && !stopwatchMutatedBeforeRestore) _stopwatch.value = loadedStopwatch
                 stopwatchRestored = true
-                if (stopwatchMutatedBeforeRestore) {
-                    persistStopwatch()
-                }
                 timersRestored = true
+                if (stopwatchMutatedBeforeRestore) persistStopwatch() else persistStopwatchIfRunning()
+                ensureSnoozesLoaded()
+                persistSnoozes() // Prunes expired snoozes; never revive or schedule them.
                 persistTimers()
+                // Room's snapshot is required for labels and original alarm flags
+                // before a recovered alarm is exposed or makes a transition.
+                alarmsReady.await()
+                restoreRinging(store.loadRinging())
+                restored.complete(Unit)
                 recomputeRunning()
                 triggerTick()
                 scheduleTimerAlarm()
+                reconcileAlarms()
                 publishStatus()
             }
         }
     }
 
-    /** A fresh enabled alarm (new uuid — alarms are unique entities, not values). */
     fun newAlarm(): AlarmEntity = AlarmEntity(
         id = UUID.randomUUID().toString(),
         hour = AlarmRules.DEFAULT_HOUR,
@@ -226,20 +155,22 @@ class ClockStateMachine(
         updatedAt = 0L,
     )
 
-    /** Saves and re-arms the scheduler (every mutation re-schedules wholesale). */
+    /** Durable dirty ID is the write-ahead request; Room alone is not success. */
     fun saveAlarm(alarm: AlarmEntity) {
         val repo = alarmRepository ?: return
         scope.launch {
+            reconciler?.markDirty(alarm.id)
             repo.save(alarm)
-            scheduler?.scheduleAll(_snoozeUntilSnapshot())
+            reconcileAlarms()
         }
     }
 
     fun setAlarmEnabled(alarmId: String, enabled: Boolean) {
         val repo = alarmRepository ?: return
         scope.launch {
+            reconciler?.markDirty(alarmId)
             repo.setEnabled(alarmId, enabled)
-            scheduler?.scheduleAll(_snoozeUntilSnapshot())
+            reconcileAlarms()
         }
     }
 
@@ -248,53 +179,53 @@ class ClockStateMachine(
         _snoozeUntil.remove(alarmId)
         _clearedSnoozeIds.add(alarmId)
         scope.launch {
+            reconciler?.markDirty(alarmId)
             persistSnoozes()
-            scheduler?.cancel(alarmId)
+            if (reconciler == null) scheduler?.cancel(alarmId)
             repo.delete(alarmId)
+            reconcileAlarms()
         }
     }
 
-    /**
-     * Re-arms every pending fire after the wall clock or time zone moved.
-     * [zone] comes from the caller because the injected [clock] keeps the zone
-     * it was created with. Routing the re-arm through the machine carries the
-     * pending-snooze snapshot: a bare [AlarmScheduler.scheduleAll] cancels all
-     * pending fires first, which would delete a snooze (leaving a disabled
-     * ONCE alarm silent and a repeating one at its next ordinary fire).
-     */
     suspend fun rearmForTimeChange(zone: ZoneId) {
-        val sched = scheduler ?: return
+        restored.await()
         scope.async {
-            sched.scheduleAll(_snoozeUntilSnapshot(), zone)
+            restoreDurations() // Same-boot epoch correction cannot change elapsed durations.
+            reconcileAlarms(zone)
+            rescheduleTimers()
             publishStatus(zone)
         }.await()
     }
 
-    fun setSnoozeMinutes(minutes: Long) {
-        scope.launch { settings?.setSnoozeMinutes(minutes) }
+    /** Boot and ordinary application startup use the same idempotent recovery. */
+    suspend fun reconcileAfterRestore() {
+        restored.await()
+        scope.async {
+            restoreDurations()
+            scheduleTimerAlarm()
+            tick() // Deliberately ring/close an overdue restored timer.
+            reconcileAlarms()
+            publishStatus()
+        }.await()
     }
 
-    fun setHintBarStyle(style: HintBarStyle) {
-        scope.launch { settings?.setHintBarStyle(style) }
+    /** START_STICKY has no caller to receive a cancelled child of its service scope. */
+    fun recoverAfterServiceRestart() {
+        scope.launch { reconcileAfterRestore() }
     }
 
-    fun setThemeMode(mode: ThemeMode) {
-        scope.launch { settings?.setThemeMode(mode) }
-    }
+    fun retryScheduling() = reconciler?.retry(scope) { _snoozeUntilSnapshot() }
 
-    fun clearAppearanceOverrides() {
-        scope.launch { settings?.clearAppearanceOverrides() }
-    }
+    fun setSnoozeMinutes(minutes: Long) = scope.launch { settings?.setSnoozeMinutes(minutes) }
+    fun setHintBarStyle(style: HintBarStyle) = scope.launch { settings?.setHintBarStyle(style) }
+    fun setThemeMode(mode: ThemeMode) = scope.launch { settings?.setThemeMode(mode) }
 
+    fun clearAppearanceOverrides() = scope.launch { settings?.clearAppearanceOverrides() }
     fun canScheduleExactAlarms(): Boolean = scheduler?.canScheduleExactAlarms() ?: false
 
     fun startTimer(durationMs: Long): String {
         val id = UUID.randomUUID().toString()
-        val timer = TimerState(
-            id = id,
-            durationMs = durationMs,
-            endsAt = clock.millis() + durationMs,
-        )
+        val timer = TimerRules.started(id, durationMs, durations)
         _timers.update { current -> current + timer }
         recomputeRunning()
         triggerTick()
@@ -304,11 +235,6 @@ class ClockStateMachine(
         return id
     }
 
-    /**
-     * A timer-expiry pending intent arrived: check the restored timers now.
-     * An inexact window may fire early, so re-arm in case the end is still
-     * ahead; once the timer has expired this keeps the next one armed.
-     */
     fun timerAlarmFired() {
         triggerTick()
         scheduleTimerAlarm()
@@ -316,12 +242,9 @@ class ClockStateMachine(
 
     fun cancelTimer(id: String) {
         _timers.update { current -> current.filterNot { it.id == id } }
-        // Cancelling a ringing timer must not leave the loop stuck: clear the
-        // ring and stop the sound.
-        val ringing = _ringing.value
-        if (ringing != null && !ringing.isAlarm && ringing.id == id) {
+        if (_ringing.value?.let { !it.isAlarm && it.id == id } == true) {
             ringer.stop()
-            clearOrPromoteRinging()
+            advanceRinging()
         }
         recomputeRunning()
         triggerTick()
@@ -330,39 +253,26 @@ class ClockStateMachine(
         publishStatus()
     }
 
-    /** Starts a fresh run; ignored while the stopwatch already runs. */
-    fun stopwatchStart() {
-        runStopwatchIf { StopwatchRules.resumed(it, clock.millis()) }
-        triggerTick()
+    fun stopwatchStart() = runStopwatchIf {
+        StopwatchRules.resumed(it, durations)
     }
 
-    /** Freezes the current run into the base; ignored while paused. */
     fun stopwatchPause() {
         val wasRunning = _stopwatch.value.running
-        _stopwatch.update { current ->
-            if (current.running) StopwatchRules.paused(current, clock.millis()) else current
-        }
+        _stopwatch.update { if (it.running) StopwatchRules.paused(it, stopwatchNow(it)) else it }
         if (wasRunning) persistStopwatch()
         recomputeRunning()
         triggerTick()
     }
 
-    /** Continues from the frozen base; ignored while already running. */
-    fun stopwatchResume() {
-        runStopwatchIf { StopwatchRules.resumed(it, clock.millis()) }
-        triggerTick()
-    }
+    fun stopwatchResume() = stopwatchStart()
 
-    /** Appends the total elapsed as a lap; ignored while paused. */
     fun stopwatchLap() {
         val wasRunning = _stopwatch.value.running
-        _stopwatch.update { current ->
-            if (current.running) StopwatchRules.lapped(current, clock.millis()) else current
-        }
+        _stopwatch.update { if (it.running) StopwatchRules.lapped(it, stopwatchNow(it)) else it }
         if (wasRunning) persistStopwatch()
     }
 
-    /** Zeroes the elapsed time and clears the laps. */
     fun stopwatchReset() {
         _stopwatch.update { StopwatchRules.reset(it) }
         persistStopwatch()
@@ -375,153 +285,171 @@ class ClockStateMachine(
         _stopwatch.update { current -> if (current.running) current else transform(current) }
         if (!wasRunning) persistStopwatch()
         recomputeRunning()
+        triggerTick()
     }
 
-    /** Removes the ringing timer (any key dismisses a timer; Wave 3 wires keys). */
     fun dismissRinging() {
         val ringing = _ringing.value ?: return
         ringer.stop()
         if (ringing.isAlarm) {
-            // Dismissal side effects (Review Focus 6: ONCE alarms auto-disable
-            // so they don't re-fire) ride on the room store + scheduler.
-            val repo = alarmRepository
-            if (repo != null) {
-                scope.launch {
-                    repo.findById(ringing.id)?.let { alarm ->
-                        if (alarm.enabled && alarm.repeat == Repeat.ONCE.name) {
-                            repo.setEnabled(alarm.id, enabled = false)
-                        }
-                    }
-                    scheduler?.scheduleAll(_snoozeUntilSnapshot())
-                }
-            }
+            _snoozeUntil.remove(ringing.id)
+            _clearedSnoozeIds.add(ringing.id)
         } else {
             _timers.update { current -> current.filterNot { it.id == ringing.id } }
             persistTimers()
             scheduleTimerAlarm()
         }
-        clearOrPromoteRinging()
+        scope.launch {
+            if (ringing.isAlarm) {
+                persistSnoozes()
+                reconcileAlarms()
+            } else {
+                // Expired peers were coalesced into this one ring. Dismiss them
+                // with it rather than waiting forever for a replaced AlarmManager fire.
+                val expired = _timers.value.filter { TimerRules.isRinging(it, timerNow(it)) }.map { it.id }.toSet()
+                _timers.update { current -> current.filterNot { it.id in expired } }
+                persistTimers()
+                scheduleTimerAlarm()
+            }
+            advanceRinging()
+        }
         recomputeRunning()
         publishStatus()
         triggerTick()
     }
 
-    /**
-     * Snoozes the ringing alarm: the ring clears immediately and the alarm is
-     * re-armed at NOW + the snooze length setting (never the alarm's own fire
-     * time). Timers have no snooze — callers map timer keys to dismiss.
-     */
     fun snoozeRinging() {
         val ringing = _ringing.value ?: return
         if (!ringing.isAlarm) return
         ringer.stop()
-        val sched = scheduler
-        if (sched != null) {
-            scope.launch {
-                val minutes = _snoozeMinutes.value
-                val fireAt = AlarmRules.snooze(
-                    fireAtEpoch = 0L,
-                    minutes = minutes,
-                    now = ZonedDateTime.now(clock),
-                )
-                _snoozeUntil[ringing.id] = fireAt
-                _clearedSnoozeIds.remove(ringing.id)
-                sched.scheduleSnooze(ringing.id, fireAt)
-                persistSnoozes()
-                publishStatus()
-            }
+        scope.launch {
+            restored.await()
+            ensureSnoozesLoaded()
+            val fireAt = AlarmRules.snooze(0L, _snoozeMinutes.value, ZonedDateTime.now(clock))
+            _snoozeUntil[ringing.id] = fireAt
+            _clearedSnoozeIds.remove(ringing.id)
+            persistSnoozes()
+            reconciler?.markDirty(ringing.id)
+            if (reconciler == null) scheduler?.scheduleSnooze(ringing.id, fireAt)
+            reconcileAlarms()
+            publishStatus()
+            advanceRinging()
         }
-        clearOrPromoteRinging()
         triggerTick()
     }
 
-    /**
-     * A scheduled alarm fired. The ringing slot is single: a second alarm's
-     * fire while one is up joins a FIFO and takes the slot once the current
-     * ring is dismissed or snoozed. A ONCE alarm is disabled only when it
-     * actually starts ringing, not when its fire waits behind another.
-     *
-     * Threading contract: ALL mutations land on the machine scope, which the
-     * production wiring binds to Dispatchers.Main.immediate — ring() is called
-     * from ClockService.onStartCommand (Main), UI actions from Compose (Main),
-     * tick() from this scope. One thread owns every transition.
-     */
+    /** Persistence precedes sound for both the initial ring and every promotion. */
     fun ring(alarmId: String) {
-        _snoozeUntil.remove(alarmId) // the snoozed fire arrived: clear it
-        _clearedSnoozeIds.add(alarmId)
-        scope.launch { persistSnoozes() }
-        publishStatus()
-        val current = _ringing.value
-        if (current != null) {
-            if ((!current.isAlarm || current.id != alarmId) && alarmId !in _pendingAlarmIds) {
-                _pendingAlarmIds.addLast(alarmId)
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            ringMutex.lock()
+            try {
+                restored.await()
+                ensureSnoozesLoaded()
+                val alarm = alarmRepository?.findById(alarmId)
+                if (alarmRepository != null && alarm == null) return@launch
+                val wasSnoozed = _snoozeUntil.containsKey(alarmId)
+                if (wasSnoozed) {
+                    _snoozeUntil.remove(alarmId)
+                    _clearedSnoozeIds.add(alarmId)
+                    persistSnoozes()
+                }
+                if (recovery.active?.id == alarmId || recovery.pending.any { it.id == alarmId }) return@launch
+                val fire = AlarmFire(
+                    id = alarmId,
+                    firedAtEpochMs = clock.millis(),
+                    autoStopAtEpochMs = null, // Current product intentionally rings until dismissal.
+                    isOneShot = alarm?.repeat == Repeat.ONCE.name,
+                    wasEnabled = alarm?.enabled ?: false,
+                    wasSnoozed = wasSnoozed,
+                )
+                val next = if (recovery.active == null) recovery.copy(active = fire)
+                else recovery.copy(pending = recovery.pending + fire)
+                timerStore?.saveRinging(next)
+                recovery = next
+                if (_ringing.value == null) activate(fire)
+                publishStatus()
+            } finally {
+                ringMutex.unlock()
             }
-            return
         }
-        startRingingAlarm(alarmId)
     }
 
-    /** Fills the empty ringing slot with [alarmId] and applies its fire side effects. */
-    private fun startRingingAlarm(alarmId: String) {
-        ringer.start()
-        val cached = _alarms.value.firstOrNull { it.id == alarmId }
+    private fun restoreRinging(saved: RingingRecovery) {
+        val active = saved.active?.takeIf { it.autoStopAtEpochMs?.let { end -> end > clock.millis() } != false }
+        recovery = RingingRecovery(active, saved.pending)
+        if (_ringing.value == null) active?.let { activate(it) }
+        scope.launch { timerStore?.saveRinging(recovery) }
+    }
+
+    private fun activate(fire: AlarmFire) {
+        val alarm = _alarms.value.firstOrNull { it.id == fire.id }
+        ringer.start() // Recovery was persisted by ring()/restoreRinging().
         _ringing.value = RingingState(
-            id = alarmId,
+            id = fire.id,
             isAlarm = true,
-            detail = cached?.let { AlarmRules.display(it.hour, it.minute) }.orEmpty(),
+            detail = alarm?.let { AlarmRules.display(it.hour, it.minute) }.orEmpty(),
         )
         triggerTick()
-        val sched = scheduler ?: return
+        finishFireTransitions()
+    }
+
+    /** Consumed one-shots disable once; repeat/driver reconciliation is idempotent. */
+    private fun finishFireTransitions() {
         val repo = alarmRepository ?: return
+        if (scheduler == null && reconciler == null) return
         scope.launch {
-            val alarm = repo.findById(alarmId)
-            if (alarm != null) {
-                _ringing.update { current ->
-                    if (current?.isAlarm == true && current.id == alarmId) {
-                        current.copy(detail = AlarmRules.display(alarm.hour, alarm.minute))
-                    } else {
-                        current
-                    }
+            val incomplete = listOfNotNull(recovery.active).filterNot { it.transitionComplete }
+            for (fire in incomplete) {
+                if (fire.wasEnabled && fire.isOneShot) {
+                    reconciler?.markDirty(fire.id)
+                    if (repo.findById(fire.id)?.enabled == true) repo.setEnabled(fire.id, false)
                 }
             }
-            if (alarm?.enabled == true) {
-                if (alarm.repeat == Repeat.ONCE.name) {
-                    // ONCE auto-disables when it starts ringing (never re-fires
-                    // daily); a snooze still re-arms it below.
-                    repo.setEnabled(alarm.id, enabled = false)
+            if (incomplete.isNotEmpty()) reconcileAlarms()
+            for (fire in incomplete) {
+                val update: (AlarmFire) -> AlarmFire = {
+                    if (it.id == fire.id && it.firedAtEpochMs == fire.firedAtEpochMs) it.copy(transitionComplete = true) else it
                 }
-                sched.scheduleAll(_snoozeUntilSnapshot())
+                recovery = recovery.copy(
+                    active = recovery.active?.let { current ->
+                        update(current)
+                    },
+                )
+                timerStore?.saveRinging(recovery)
             }
         }
     }
 
-    /**
-     * Promotes the earliest queued alarm directly into the ringing slot, or
-     * clears the slot to null when the queue is empty. Replacing the slot in
-     * one transition avoids transiently emitting null, which would make
-     * RingingActivity finish() and ClockService drop the ringing notification
-     * while the queued alarm still needs to ring.
-     */
-    private fun clearOrPromoteRinging() {
-        val next = _pendingAlarmIds.removeFirstOrNull()
-        if (next != null) {
-            startRingingAlarm(next)
-        } else {
-            _ringing.value = null
+    private fun advanceRinging() {
+        val current = _ringing.value
+        val next = recovery.active
+            ?.takeUnless { current?.isAlarm == true && it.id == current.id }
+            ?: recovery.pending.firstOrNull()
+        recovery = recovery.copy(
+            active = next,
+            pending = if (next != null && recovery.active?.id == next.id) {
+                recovery.pending
+            } else {
+                recovery.pending.drop(1)
+            },
+        )
+        scope.launch {
+            timerStore?.saveRinging(recovery)
+            if (next != null) activate(next)
+            else {
+                _ringing.value = null
+                recomputeRunning()
+            }
         }
     }
 
     private fun tick() {
         if (_ringing.value == null) {
-            val now = clock.millis()
-            _timers.value.firstOrNull { TimerRules.isRinging(it, now) }?.let { expired ->
+            _timers.value.firstOrNull { TimerRules.isRinging(it, timerNow(it)) }?.let { expired ->
                 ringer.start()
                 _ringing.value = RingingState(
-                    id = expired.id,
-                    isAlarm = false,
-                    detail = DurationEntry.display(expired.durationMs),
+                    id = expired.id, isAlarm = false, detail = DurationEntry.display(expired.durationMs),
                 )
-                // The earliest fire has just been consumed; arm the next one.
                 scheduleTimerAlarm()
                 publishStatus()
             }
@@ -529,11 +457,54 @@ class ClockStateMachine(
         recomputeRunning()
     }
 
-    /**
-     * Persists the whole ordered list after a start, cancel or dismiss. A
-     * mutation made before the init load returns waits for the merge, so it
-     * cannot overwrite timers that were still on disk.
-     */
+    private fun timerNow(timer: TimerState): Long =
+        if (timer.endsAtElapsed == null) durations.wallMillis() else durations.elapsedMillis()
+
+    private fun stopwatchNow(stopwatch: StopwatchState): Long =
+        if (stopwatch.startedAtElapsed == null) durations.wallMillis() else durations.elapsedMillis()
+
+    private suspend fun _snoozeUntilSnapshot(): Map<String, Long> {
+        ensureSnoozesLoaded()
+        return _snoozeUntil.toMap()
+    }
+
+    private suspend fun ensureSnoozesLoaded() {
+        if (snoozesRestored) return
+        val store = timerStore ?: run { snoozesRestored = true; return }
+        val persisted = store.loadSnoozes()
+        val now = clock.millis()
+        var pruned = false
+        for ((id, fireAt) in persisted) {
+            if (fireAt <= now) pruned = true
+            else if (id !in _clearedSnoozeIds && id !in _snoozeUntil) _snoozeUntil[id] = fireAt
+        }
+        snoozesRestored = true
+        if (pruned || _clearedSnoozeIds.isNotEmpty()) {
+            _clearedSnoozeIds.clear()
+            store.saveSnoozes(_snoozeUntil.toMap())
+        }
+    }
+
+    private suspend fun persistSnoozes() {
+        val store = timerStore ?: return
+        ensureSnoozesLoaded()
+        _snoozeUntil.entries.removeIf { it.value <= clock.millis() }
+        store.saveSnoozes(_snoozeUntil.toMap())
+    }
+
+    private suspend fun reconcileAlarms(zone: ZoneId = clock.zone) {
+        val snoozes = _snoozeUntilSnapshot()
+        if (reconciler != null) reconciler.reconcileAll(snoozes, zone)
+        else scheduler?.scheduleAll(snoozes, zone)
+    }
+
+    private fun restoreDurations() {
+        _timers.update { timers -> timers.map { TimerRules.restored(it, durations) } }
+        _stopwatch.update { StopwatchRules.restored(it, durations) }
+        persistTimers()
+        persistStopwatchIfRunning()
+    }
+
     private fun persistTimers() {
         val store = timerStore ?: return
         if (!timersRestored) return
@@ -541,11 +512,10 @@ class ClockStateMachine(
         scope.launch { store.save(timers) }
     }
 
-    /**
-     * Persists the stopwatch state after a start, pause, resume, lap, or reset.
-     * A mutation made before the init load returns waits for restore so it
-     * cannot be overwritten by stale disk state.
-     */
+    private fun persistStopwatchIfRunning() {
+        if (_stopwatch.value.running) persistStopwatch()
+    }
+
     private fun persistStopwatch() {
         val store = timerStore ?: return
         if (!stopwatchRestored) {
@@ -556,43 +526,37 @@ class ClockStateMachine(
         scope.launch { store.saveStopwatch(state) }
     }
 
-    /** Arms the single AlarmManager fire at the earliest timer still counting down. */
+    private fun rescheduleTimers() {
+        scheduleTimerAlarm()
+        triggerTick()
+    }
+
     private fun scheduleTimerAlarm() {
         val scheduler = scheduler ?: return
-        val now = clock.millis()
-        val next = _timers.value
-            .filterNot { TimerRules.isRinging(it, now) }
-            .minByOrNull { it.endsAt }
-        scheduler.scheduleTimer(next)
+        scheduler.scheduleTimer(_timers.value.filterNot { TimerRules.isRinging(it, timerNow(it)) }.minByOrNull { timer ->
+            if (timer.endsAtElapsed != null) timer.endsAtElapsed else timer.endsAt
+        })
     }
 
     private fun recomputeRunning() {
-        val now = clock.millis()
-        val active = _timers.value.filter { !TimerRules.isRinging(it, now) }
-        val stopwatchElapsed = _stopwatch.value
-            .takeIf { it.running }
-            ?.let { StopwatchRules.elapsed(it, now) }
-        _running.value = if (active.isEmpty() && stopwatchElapsed == null) {
-            null
-        } else {
-            RunningInfo(
-                timerRemainingMs = active.firstOrNull()?.let { TimerRules.remaining(it, now) },
-                timerCount = active.size,
-                stopwatchElapsedMs = stopwatchElapsed,
-            )
-        }
+        val active = _timers.value.filter { !TimerRules.isRinging(it, timerNow(it)) }
+        val stopwatchElapsed = _stopwatch.value.takeIf { it.running }?.let { StopwatchRules.elapsed(it, stopwatchNow(it)) }
+        _running.value = if (active.isEmpty() && stopwatchElapsed == null) null
+        else RunningInfo(active.firstOrNull()?.let { TimerRules.remaining(it, timerNow(it)) }, active.size, stopwatchElapsed)
     }
 
-    /** Refreshes the glanceable status snapshot exposed by [ClockStatusProvider]. */
     private fun publishStatus(zone: ZoneId = clock.zone) {
         val store = statusStore ?: return
-        val snapshot = ClockStatusFormatter.format(
-            timers = _timers.value,
-            alarms = _alarms.value,
-            snoozeUntil = _snoozeUntil.toMap(),
-            nowEpochMs = clock.millis(),
-            zone = zone,
+        store.update(
+            ClockStatusFormatter.format(
+                timers = _timers.value,
+                alarms = _alarms.value,
+                snoozeUntil = _snoozeUntil.toMap(),
+                nowEpochMs = clock.millis(),
+                zone = zone,
+                nowElapsedMs = durations.elapsedMillis(),
+            ),
         )
-        store.update(snapshot)
     }
+
 }

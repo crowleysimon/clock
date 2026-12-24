@@ -61,9 +61,10 @@ class ClockService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Notifications.ensureChannels(this)
         val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = serviceScope
+        scope?.launch { machine.recoverAfterServiceRestart() }
+        Notifications.ensureChannels(this)
         serviceScope.launch {
             var sawRunning = false
             machine.running.collect { info ->

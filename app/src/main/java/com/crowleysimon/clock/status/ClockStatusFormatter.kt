@@ -31,16 +31,20 @@ object ClockStatusFormatter {
         snoozeUntil: Map<String, Long> = emptyMap(),
         nowEpochMs: Long,
         zone: ZoneId,
+        nowElapsedMs: Long? = null,
     ): ClockStatusSnapshot? {
+        val durationNow: (TimerState) -> Long = {
+            if (it.endsAtElapsed != null) nowElapsedMs ?: nowEpochMs else nowEpochMs
+        }
         val nextTimer = timers
-            .filterNot { TimerRules.isRinging(it, nowEpochMs) }
-            .minByOrNull { it.endsAt }
+            .filterNot { TimerRules.isRinging(it, durationNow(it)) }
+            .minByOrNull { TimerRules.remaining(it, durationNow(it)) }
         if (nextTimer != null) {
-            val remainingMs = TimerRules.remaining(nextTimer, nowEpochMs)
+            val remainingMs = TimerRules.remaining(nextTimer, durationNow(nextTimer))
             return ClockStatusSnapshot(
                 text = "Timer ${formatRemaining(remainingMs)}",
                 kind = FamilyStatusContract.Clock.KIND_TIMER,
-                targetEpochMs = nextTimer.endsAt,
+                targetEpochMs = nowEpochMs + remainingMs,
                 label = "",
             )
         }
