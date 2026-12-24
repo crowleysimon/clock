@@ -44,14 +44,23 @@ class TimerStore(private val dataStore: DataStore<Preferences>) {
     suspend fun loadRinging(): RingingRecovery =
         dataStore.data.first()[RINGING_KEY]?.let(::decodeRinging) ?: RingingRecovery()
 
-    /** Replacing the complete snapshot makes active + ordered queue recovery atomic. */
-    suspend fun saveRinging(snapshot: RingingRecovery) {
+    /**
+     * One transactional edit for a ring transition and its snooze effect. The
+     * complete snapshot also keeps active + ordered queue recovery atomic.
+     * [snoozes] is omitted by restores which must not overwrite concurrently
+     * loaded values; dismiss/snooze always supplies the full target map.
+     */
+    suspend fun saveRinging(snapshot: RingingRecovery, snoozes: Map<String, Long>? = null) {
         dataStore.edit { prefs ->
             if (snapshot.active == null) {
                 prefs.remove(RINGING_KEY)
             } else {
                 prefs[RINGING_KEY] = (listOf(snapshot.active) + snapshot.pending)
                     .filterNotNull().joinToString(ENTRY_SEPARATOR, transform = ::encodeFire)
+            }
+            if (snoozes != null) {
+                if (snoozes.isEmpty()) prefs.remove(SNOOZES_KEY)
+                else prefs[SNOOZES_KEY] = encodeSnoozes(snoozes)
             }
         }
     }

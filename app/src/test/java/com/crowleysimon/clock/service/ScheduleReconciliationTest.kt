@@ -80,7 +80,9 @@ class ScheduleReconciliationTest {
 
         gateway.failScheduleContaining = null
         machine.retryScheduling()
-        await { schedules.pending().isEmpty() && gateway.scheduled.size == 1 }
+        await(diagnostic = { "health=${machine.scheduleHealth.value}, pending=${schedules.pending()}, scheduled=${gateway.scheduled.size}" }) {
+            schedules.pending().isEmpty() && gateway.scheduled.size == 1 && !machine.scheduleHealth.value.failed
+        }
         assertFalse(machine.scheduleHealth.value.failed)
         assertEquals(1, gateway.scheduled.size)
     }
@@ -175,6 +177,70 @@ class ScheduleReconciliationTest {
         assertEquals(setOf("alarm"), schedules.pending().keys)
         schedules.completed("alarm", checkNotNull(schedules.pending()["alarm"]))
         assertTrue(schedules.pending().isEmpty())
+    }
+
+    @Test
+    fun `direct room writes reconcile changes but unchanged snapshots do not reschedule`() = runBlocking {
+        // Keep repository timestamps stable so the final save is a genuine no-op,
+        // not an updatedAt change that must be reconciled.
+        clock.nowMillis = 0L
+        val schedules = store()
+        val dao = FakeAlarmDao().apply {
+            rows.value = listOf(
+                AlarmEntity("direct", 8, 0, "DAILY", false, 0, 0),
+                AlarmEntity("peer", 9, 0, "DAILY", true, 0, 0),
+            )
+        }
+        val gateway = RecordingGateway()
+        val machine = harness(schedules, gateway, dao)
+        machine.reconcileAfterRestore()
+        await { machine.alarms.value.size == 2 }
+        gateway.scheduled.clear()
+        gateway.cancelled.clear()
+        fun id(operation: android.app.PendingIntent) =
+            shadowOf(operation).savedIntent.getStringExtra(AlarmScheduler.EXTRA_ALARM_ID)
+
+        dao.upsert(dao.rows.value.first { it.id == "direct" }.copy(enabled = true))
+        await { gateway.scheduled.any { id(it.operation) == "direct" } }
+        await { schedules.pending().isEmpty() }
+        val afterEnable = gateway.scheduled.size
+
+        dao.upsert(dao.rows.value.first { it.id == "direct" }.copy(hour = 10))
+        await { gateway.scheduled.size > afterEnable }
+        await { schedules.pending().isEmpty() }
+        val afterUpdate = gateway.scheduled.size
+
+        val cancellationsBeforeDelete = gateway.cancelled.size
+        dao.deleteById("direct")
+        await(diagnostic = {
+            "pending=${schedules.pending()}, health=${machine.scheduleHealth.value}, " +
+                "cancelled=${gateway.cancelled.map(::id)}"
+        }) {
+            // A deleted alarm cancels both its ID-scoped and legacy identities.
+            gateway.cancelled.size == cancellationsBeforeDelete + 2 &&
+                gateway.cancelled.drop(cancellationsBeforeDelete).all { id(it) == "direct" } &&
+                schedules.pending().isEmpty()
+        }
+        val afterDelete = gateway.scheduled.size
+        val cancellations = gateway.cancelled.size
+
+        // Deliver an equivalent snapshot, not just a fresh local read.
+        dao.rows.value = dao.rows.value.map { it.copy() }
+        delay(50)
+        machine.saveAlarm(dao.rows.value.first { it.id == "peer" })
+        await { schedules.pending().isEmpty() }
+        assertEquals("unchanged snapshots and saves avoid OS writes: ${gateway.scheduled.map { id(it.operation) }}", afterDelete, gateway.scheduled.size)
+        assertFalse("only the changed/direct ID is cancelled: ${gateway.cancelled.map(::id)}", gateway.cancelled.any { id(it) == "peer" })
+        assertTrue(afterUpdate > afterEnable)
+        assertEquals(cancellations, gateway.cancelled.size)
+
+        machine.setAlarmEnabled("peer", true)
+        await { schedules.pending().isEmpty() }
+        // Deleting an absent row is likewise an unchanged durable mutation.
+        machine.deleteAlarm("missing")
+        await { schedules.pending().isEmpty() }
+        assertEquals("unchanged enable and delete avoid OS writes", afterDelete, gateway.scheduled.size)
+        assertEquals(cancellations, gateway.cancelled.size)
     }
 
     private suspend fun await(diagnostic: suspend () -> String = { "" }, condition: suspend () -> Boolean) {

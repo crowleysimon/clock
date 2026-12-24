@@ -1,5 +1,6 @@
 package com.crowleysimon.clock.service
 
+import android.util.Log
 import com.crowleysimon.clock.alarm.AlarmRules
 import com.crowleysimon.clock.alarm.Repeat
 import com.crowleysimon.clock.data.AlarmEntity
@@ -20,6 +21,7 @@ import java.time.Clock
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class RunningInfo(
@@ -105,6 +108,7 @@ class ClockStateMachine(
                 repo.observeAll().collect { rows ->
                     _alarms.value = rows
                     if (!alarmsReady.isCompleted) alarmsReady.complete(Unit)
+                    reconciler?.observeAlarms(rows, _snoozeUntilSnapshot())
                     publishStatus()
                 }
             }
@@ -159,18 +163,18 @@ class ClockStateMachine(
     fun saveAlarm(alarm: AlarmEntity) {
         val repo = alarmRepository ?: return
         scope.launch {
-            reconciler?.markDirty(alarm.id)
+            val revision = reconciler?.markDirty(alarm.id)
             repo.save(alarm)
-            reconcileAlarms()
+            if (revision == null || reconciler.completeMutation(alarm.id, revision)) reconcileAlarms()
         }
     }
 
     fun setAlarmEnabled(alarmId: String, enabled: Boolean) {
         val repo = alarmRepository ?: return
         scope.launch {
-            reconciler?.markDirty(alarmId)
+            val revision = reconciler?.markDirty(alarmId)
             repo.setEnabled(alarmId, enabled)
-            reconcileAlarms()
+            if (revision == null || reconciler.completeMutation(alarmId, revision)) reconcileAlarms()
         }
     }
 
@@ -179,11 +183,11 @@ class ClockStateMachine(
         _snoozeUntil.remove(alarmId)
         _clearedSnoozeIds.add(alarmId)
         scope.launch {
-            reconciler?.markDirty(alarmId)
+            val revision = reconciler?.markDirty(alarmId)
             persistSnoozes()
             if (reconciler == null) scheduler?.cancel(alarmId)
             repo.delete(alarmId)
-            reconcileAlarms()
+            if (revision == null || reconciler.completeMutation(alarmId, revision)) reconcileAlarms()
         }
     }
 
@@ -243,8 +247,7 @@ class ClockStateMachine(
     fun cancelTimer(id: String) {
         _timers.update { current -> current.filterNot { it.id == id } }
         if (_ringing.value?.let { !it.isAlarm && it.id == id } == true) {
-            ringer.stop()
-            advanceRinging()
+            advanceAfterTimerRing(id)
         }
         recomputeRunning()
         triggerTick()
@@ -290,95 +293,153 @@ class ClockStateMachine(
 
     fun dismissRinging() {
         val ringing = _ringing.value ?: return
-        ringer.stop()
         if (ringing.isAlarm) {
-            _snoozeUntil.remove(ringing.id)
-            _clearedSnoozeIds.add(ringing.id)
-        } else {
-            _timers.update { current -> current.filterNot { it.id == ringing.id } }
-            persistTimers()
-            scheduleTimerAlarm()
-        }
-        scope.launch {
-            if (ringing.isAlarm) {
-                persistSnoozes()
-                reconcileAlarms()
-            } else {
-                // Expired peers were coalesced into this one ring. Dismiss them
-                // with it rather than waiting forever for a replaced AlarmManager fire.
-                val expired = _timers.value.filter { TimerRules.isRinging(it, timerNow(it)) }.map { it.id }.toSet()
-                _timers.update { current -> current.filterNot { it.id in expired } }
-                persistTimers()
-                scheduleTimerAlarm()
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                // Do not hold the mutex while startup itself is waiting for it.
+                restored.await()
+                ringMutex.withLock {
+                    completeAlarmRinging()
+                }
             }
-            advanceRinging()
+        } else {
+            expireTimers(ringing.id)
         }
-        recomputeRunning()
-        publishStatus()
         triggerTick()
     }
 
     fun snoozeRinging() {
-        val ringing = _ringing.value ?: return
-        if (!ringing.isAlarm) return
-        ringer.stop()
-        scope.launch {
+        if (_ringing.value?.isAlarm != true) return
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             restored.await()
-            ensureSnoozesLoaded()
-            val fireAt = AlarmRules.snooze(0L, _snoozeMinutes.value, ZonedDateTime.now(clock))
-            _snoozeUntil[ringing.id] = fireAt
-            _clearedSnoozeIds.remove(ringing.id)
-            persistSnoozes()
-            reconciler?.markDirty(ringing.id)
-            if (reconciler == null) scheduler?.scheduleSnooze(ringing.id, fireAt)
-            reconcileAlarms()
-            publishStatus()
-            advanceRinging()
+            ringMutex.withLock {
+                val fireAt = AlarmRules.snooze(0L, _snoozeMinutes.value, ZonedDateTime.now(clock))
+                completeAlarmRinging(snoozeAt = fireAt)
+            }
         }
         triggerTick()
     }
 
-    /** Persistence precedes sound for both the initial ring and every promotion. */
-    fun ring(alarmId: String) {
+    /** Internal for fault-injection tests; production callers hold [ringMutex]. */
+    internal suspend fun completeAlarmRinging(snoozeAt: Long? = null, expiredOnly: Boolean = false) {
+        val visible = _ringing.value?.takeIf { it.isAlarm } ?: return
+        val current = recovery.active?.takeIf { it.id == visible.id } ?: return
+        fun live(fire: AlarmFire) = fire.autoStopAtEpochMs?.let { it > clock.millis() } ?: true
+        if (expiredOnly && live(current)) return
+        ensureSnoozesLoaded()
+        // Completing disable/rearm is idempotent. Never leave a one-shot pending
+        // merely because its user action raced its initial activation callback.
+        finishFireTransitionsLocked(if (expiredOnly) listOf(current).filterNot(::live) else listOf(current))
+        val nextSnoozes = _snoozeUntil.toMutableMap().apply {
+            if (snoozeAt == null) remove(current.id) else this[current.id] = snoozeAt
+        }
+        val pending = if (expiredOnly) recovery.pending.filter(::live) else recovery.pending
+        val next = recovery.copy(active = pending.firstOrNull(), pending = pending.drop(1))
+        // The target snooze record and active/FIFO recovery are ONE edit. Before
+        // this edit, recovery intentionally replays the old user-visible ring.
+        // After it, a crashed process can only recover the new active fire.
+        if (!persistRinging(next, nextSnoozes)) return
+        _snoozeUntil.clear()
+        _snoozeUntil.putAll(nextSnoozes)
+        if (snoozeAt == null) _clearedSnoozeIds.add(current.id) else _clearedSnoozeIds.remove(current.id)
+        recovery = next
+        reconcileAlarms()
+        ringer.stop()
+        next.active?.let(::activate) ?: run {
+            _ringing.value = null
+            recomputeRunning()
+        }
+        publishStatus()
+        triggerTick()
+    }
+
+    private fun expireTimers(id: String) {
+        _timers.update { current ->
+            current.filterNot { it.id == id || TimerRules.isRinging(it, timerNow(it)) }
+        }
+        advanceAfterTimerRing(id)
+        recomputeRunning()
+        persistTimers()
+        scheduleTimerAlarm()
+        publishStatus()
+    }
+
+    /** A timer never ends the sound/recovery of a queued alarm before its durable promotion. */
+    private fun advanceAfterTimerRing(timerId: String) {
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            ringMutex.lock()
-            try {
-                restored.await()
-                ensureSnoozesLoaded()
-                val alarm = alarmRepository?.findById(alarmId)
-                if (alarmRepository != null && alarm == null) return@launch
-                val wasSnoozed = _snoozeUntil.containsKey(alarmId)
-                if (wasSnoozed) {
-                    _snoozeUntil.remove(alarmId)
-                    _clearedSnoozeIds.add(alarmId)
-                    persistSnoozes()
+            ringMutex.withLock {
+                val visible = _ringing.value
+                if (visible == null || visible.isAlarm || visible.id != timerId) return@withLock
+                val now = clock.millis()
+                fun live(fire: AlarmFire) = fire.autoStopAtEpochMs?.let { it > now } ?: true
+                // recovery.active is only the first queued alarm while a timer
+                // owns the visible ring; it was never activated as an alarm.
+                val queued = listOfNotNull(recovery.active) + recovery.pending
+                finishFireTransitionsLocked(queued.filterNot(::live))
+                val pending = queued.filter(::live)
+                val next = pending.firstOrNull()
+                val advanced = RingingRecovery(next, pending.drop(1))
+                if (!persistRinging(advanced)) return@withLock
+                ringer.stop()
+                recovery = advanced
+                if (next != null) activate(next) else {
+                    _ringing.value = null
+                    recomputeRunning()
                 }
-                if (recovery.active?.id == alarmId || recovery.pending.any { it.id == alarmId }) return@launch
+            }
+        }
+    }
+
+    /** Persistence precedes sound for both the initial ring and every promotion. */
+    fun ring(alarmId: String, autoStopAtEpochMs: Long? = null) {
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            // An early alarm must never hold this mutex across the readiness wait:
+            // startup restoration acquires the same mutex before becoming ready.
+            restored.await()
+            ringMutex.withLock {
+                ensureSnoozesLoaded()
+                if (recovery.active?.id == alarmId || recovery.pending.any { it.id == alarmId }) return@withLock
+                val alarm = alarmRepository?.findById(alarmId)
+                if (alarmRepository != null && alarm == null) return@withLock
+                val wasSnoozed = _snoozeUntil.containsKey(alarmId)
                 val fire = AlarmFire(
                     id = alarmId,
                     firedAtEpochMs = clock.millis(),
-                    autoStopAtEpochMs = null, // Current product intentionally rings until dismissal.
+                    // Platform integrations may carry an explicit ring timeout.
+                    autoStopAtEpochMs = autoStopAtEpochMs,
                     isOneShot = alarm?.repeat == Repeat.ONCE.name,
                     wasEnabled = alarm?.enabled ?: false,
                     wasSnoozed = wasSnoozed,
                 )
                 val next = if (recovery.active == null) recovery.copy(active = fire)
                 else recovery.copy(pending = recovery.pending + fire)
-                timerStore?.saveRinging(next)
+                val snoozes = _snoozeUntilSnapshot().minus(alarmId)
+                // Consuming a snooze and adding its ring is also a single write.
+                // On failure the old active, sound and snooze remain recoverable.
+                if (!persistRinging(next, snoozes)) return@withLock
+                _snoozeUntil.remove(alarmId)
+                if (wasSnoozed) _clearedSnoozeIds.add(alarmId)
                 recovery = next
                 if (_ringing.value == null) activate(fire)
                 publishStatus()
-            } finally {
-                ringMutex.unlock()
             }
         }
     }
 
-    private fun restoreRinging(saved: RingingRecovery) {
-        val active = saved.active?.takeIf { it.autoStopAtEpochMs?.let { end -> end > clock.millis() } != false }
-        recovery = RingingRecovery(active, saved.pending)
-        if (_ringing.value == null) active?.let { activate(it) }
-        scope.launch { timerStore?.saveRinging(recovery) }
+    private suspend fun restoreRinging(saved: RingingRecovery) = ringMutex.withLock {
+        val now = clock.millis()
+        fun live(fire: AlarmFire) = fire.autoStopAtEpochMs?.let { it > now } ?: true
+        val pending = saved.pending.filter(::live)
+        val originalActive = saved.active?.takeIf(::live)
+        val promoted = originalActive == null && pending.isNotEmpty()
+        val active = originalActive ?: pending.firstOrNull()
+        val next = RingingRecovery(active, if (promoted) pending.drop(1) else pending)
+        finishFireTransitionsLocked((listOfNotNull(saved.active) + saved.pending).filterNot(::live))
+        if (!persistRinging(next)) {
+            _ringing.value = null
+            return@withLock
+        }
+        recovery = next
+        if (_ringing.value == null) active?.let(::activate)
     }
 
     private fun activate(fire: AlarmFire) {
@@ -395,55 +456,60 @@ class ClockStateMachine(
 
     /** Consumed one-shots disable once; repeat/driver reconciliation is idempotent. */
     private fun finishFireTransitions() {
-        val repo = alarmRepository ?: return
-        if (scheduler == null && reconciler == null) return
         scope.launch {
-            val incomplete = listOfNotNull(recovery.active).filterNot { it.transitionComplete }
-            for (fire in incomplete) {
-                if (fire.wasEnabled && fire.isOneShot) {
-                    reconciler?.markDirty(fire.id)
-                    if (repo.findById(fire.id)?.enabled == true) repo.setEnabled(fire.id, false)
-                }
-            }
-            if (incomplete.isNotEmpty()) reconcileAlarms()
-            for (fire in incomplete) {
-                val update: (AlarmFire) -> AlarmFire = {
-                    if (it.id == fire.id && it.firedAtEpochMs == fire.firedAtEpochMs) it.copy(transitionComplete = true) else it
-                }
-                recovery = recovery.copy(
-                    active = recovery.active?.let { current ->
-                        update(current)
-                    },
-                )
-                timerStore?.saveRinging(recovery)
-            }
+            ringMutex.withLock { finishFireTransitionsLocked(listOfNotNull(recovery.active)) }
         }
     }
 
-    private fun advanceRinging() {
-        val current = _ringing.value
-        val next = recovery.active
-            ?.takeUnless { current?.isAlarm == true && it.id == current.id }
-            ?: recovery.pending.firstOrNull()
-        recovery = recovery.copy(
-            active = next,
-            pending = if (next != null && recovery.active?.id == next.id) {
-                recovery.pending
-            } else {
-                recovery.pending.drop(1)
-            },
-        )
-        scope.launch {
-            timerStore?.saveRinging(recovery)
-            if (next != null) activate(next)
-            else {
-                _ringing.value = null
-                recomputeRunning()
+    private suspend fun finishFireTransitionsLocked(fires: List<AlarmFire>) {
+        val repo = alarmRepository ?: return
+        if (scheduler == null && reconciler == null) return
+        val incomplete = fires.filterNot { it.transitionComplete }
+        if (incomplete.isEmpty()) return
+        for (fire in incomplete) {
+            if (fire.wasEnabled && fire.isOneShot) {
+                reconciler?.markDirty(fire.id)
+                if (repo.findById(fire.id)?.enabled == true) repo.setEnabled(fire.id, false)
             }
+        }
+        reconcileAlarms()
+        for (fire in incomplete) {
+            fun completed(candidate: AlarmFire) =
+                if (candidate.id == fire.id && candidate.firedAtEpochMs == fire.firedAtEpochMs) {
+                    candidate.copy(transitionComplete = true)
+                } else candidate
+            val next = recovery.copy(
+                active = recovery.active?.let(::completed),
+                pending = recovery.pending.map(::completed),
+            )
+            if (!persistRinging(next)) return
+            recovery = next
+        }
+    }
+
+    private fun expireTimedOutRinging() {
+        val active = recovery.active ?: return
+        if (active.autoStopAtEpochMs?.let { it > clock.millis() } != false) return
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            ringMutex.withLock { completeAlarmRinging(expiredOnly = true) }
+        }
+    }
+
+    private suspend fun persistRinging(next: RingingRecovery, snoozes: Map<String, Long>? = null): Boolean {
+        return try {
+            timerStore?.saveRinging(next, snoozes)
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // Do not stop/reframe the old ring or claim success after a failed write.
+            Log.w("ClockStateMachine", "Cannot persist ringing transition; keeping recoverable state", failure)
+            false
         }
     }
 
     private fun tick() {
+        expireTimedOutRinging()
         if (_ringing.value == null) {
             _timers.value.firstOrNull { TimerRules.isRinging(it, timerNow(it)) }?.let { expired ->
                 ringer.start()
@@ -533,9 +599,9 @@ class ClockStateMachine(
 
     private fun scheduleTimerAlarm() {
         val scheduler = scheduler ?: return
-        scheduler.scheduleTimer(_timers.value.filterNot { TimerRules.isRinging(it, timerNow(it)) }.minByOrNull { timer ->
-            if (timer.endsAtElapsed != null) timer.endsAtElapsed else timer.endsAt
-        })
+        scheduler.scheduleTimer(_timers.value.filterNot { timer ->
+            TimerRules.isRinging(timer, timerNow(timer))
+        }.minByOrNull { timer -> TimerRules.remaining(timer, timerNow(timer)) })
     }
 
     private fun recomputeRunning() {
