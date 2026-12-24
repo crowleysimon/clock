@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.alarm.Repeat
+import com.crowleysimon.clock.data.AlarmDao
 import com.crowleysimon.clock.data.AlarmEntity
 import com.crowleysimon.clock.data.AlarmRepository
 import com.crowleysimon.clock.testing.FakeAlarmDao
@@ -78,6 +79,18 @@ class RecoveryReviewRegressionTest {
             delegate.updateData(transform)
     }
 
+    /** Keeps Room's initial snapshot unavailable until ordered alarm recovery is exercised. */
+    private class AlarmReadGate(private val delegate: AlarmDao) : AlarmDao by delegate {
+        val readingAlarms = CompletableDeferred<Unit>()
+        val continueAlarms = CompletableDeferred<Unit>()
+        override fun observeAll(): Flow<List<AlarmEntity>> = delegate.observeAll().onEach {
+            if (!readingAlarms.isCompleted) {
+                readingAlarms.complete(Unit)
+                continueAlarms.await()
+            }
+        }
+    }
+
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val clock = MutableClock(1_000_000)
     private val dao = FakeAlarmDao()
@@ -101,14 +114,17 @@ class RecoveryReviewRegressionTest {
 
     @After fun tearDown() { scopes.forEach(CoroutineScope::cancel) }
 
-    private fun machine(ringer: FakeRinger): ClockStateMachine {
+    private fun machine(
+        ringer: FakeRinger,
+        alarmRepository: AlarmRepository = repository,
+    ): ClockStateMachine {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also(scopes::add)
         val schedules = PreferenceDataStoreFactory.create(scope = scope) {
             context.cacheDir.resolve("schedule-${UUID.randomUUID()}.preferences_pb")
         }.let(::ScheduleStore)
-        val scheduler = AlarmScheduler(context, context.getSystemService(android.app.AlarmManager::class.java), repository, clock, RecordingGateway())
-        val reconciler = ScheduleReconciler(scheduler, repository, schedules, scope)
-        return ClockStateMachine(scope, clock, ringer, 10, repository, scheduler, timerStore = store, reconciler = reconciler)
+        val scheduler = AlarmScheduler(context, context.getSystemService(android.app.AlarmManager::class.java), alarmRepository, clock, RecordingGateway())
+        val reconciler = ScheduleReconciler(scheduler, alarmRepository, schedules, scope)
+        return ClockStateMachine(scope, clock, ringer, 10, alarmRepository, scheduler, timerStore = store, reconciler = reconciler)
     }
 
     private fun pumpUntil(condition: () -> Boolean): Boolean {
@@ -325,6 +341,69 @@ class RecoveryReviewRegressionTest {
             machine.dismissRinging()
             assertTrue(pumpUntil { machine.ringing.value == null })
         }
+    }
+
+    @Test fun `early expired timer dismissal and cancellation cannot overwrite recovery before Room is ready`() {
+        for (cancel in listOf(false, true)) {
+            val saved = RingingRecovery(AlarmFire("daily", now - 1, transitionComplete = true))
+            seed(saved)
+            val gate = AlarmReadGate(dao)
+            val ringer = FakeRinger()
+            val machine = machine(ringer, AlarmRepository(gate, clock))
+            val timer = machine.startTimer(10)
+            clock.nowMillis += 100
+            machine.timerAlarmFired()
+            assertTrue("expired timer must start before restore for cancel=$cancel", pumpUntil {
+                gate.readingAlarms.isCompleted && machine.ringing.value?.id == timer
+            })
+
+            try {
+                if (cancel) machine.cancelTimer(timer) else machine.dismissRinging()
+                assertEquals("must not overwrite the saved FIFO before Room is ready for cancel=$cancel", saved, runBlocking { store.loadRinging() })
+            } finally {
+                gate.continueAlarms.complete(Unit)
+            }
+            // Releasing Room must let restore own ringMutex and expose its saved
+            // alarm; an early waiter holding that mutex would deadlock here.
+            awaitRestore(machine)
+            assertTrue("the deferred timer operation must promote the saved alarm after restore for cancel=$cancel: " +
+                "visible=${machine.ringing.value}, persisted=${runBlocking { store.loadRinging() }}, starts=${ringer.starts}",
+                pumpUntil { machine.ringing.value?.id == "daily" },
+            )
+            assertEquals("daily", machine.ringing.value?.id)
+            assertEquals(saved, runBlocking { store.loadRinging() })
+            assertEquals(2, ringer.starts)
+        }
+    }
+
+    @Test fun `active timeout disables expired pending one shot before promoting live FIFO`() {
+        seed(RingingRecovery(
+            AlarmFire("daily", now, autoStopAtEpochMs = now + 100, transitionComplete = true),
+            listOf(
+                AlarmFire("once", now, autoStopAtEpochMs = now + 50, isOneShot = true, wasEnabled = true),
+                AlarmFire("second", now, autoStopAtEpochMs = now + 1_000),
+            ),
+        ))
+        val ringer = FakeRinger()
+        val machine = machine(ringer)
+        assertTrue(pumpUntil { machine.ringing.value?.id == "daily" })
+        clock.nowMillis += 101
+
+        // Exercise the same real null-intent restart tick as the platform
+        // driver, not an internal completion helper.
+        val service = Robolectric.buildService(ClockService::class.java).create().get().also { it.machine = machine }
+        service.onCreate()
+        service.onStartCommand(null, android.app.Service.START_FLAG_REDELIVERY, 1)
+        service.onDestroy()
+        assertTrue(pumpUntil { machine.ringing.value?.id == "second" })
+
+        val recovered = runBlocking { store.loadRinging() }
+        assertEquals("second", recovered.active?.id)
+        assertTrue(recovered.pending.isEmpty())
+        assertFalse("the expired pending one-shot must be disabled", dao.rows.value.first { it.id == "once" }.enabled)
+        assertTrue("expiring a repeating active alarm must leave it enabled", dao.rows.value.first { it.id == "daily" }.enabled)
+        assertTrue(dao.rows.value.first { it.id == "second" }.enabled)
+        assertEquals(2, ringer.starts)
     }
 
     @Test fun `active timeout expires during null intent restart without losing queue`() {

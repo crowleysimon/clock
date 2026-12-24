@@ -295,9 +295,7 @@ class ClockStateMachine(
         val ringing = _ringing.value ?: return
         if (ringing.isAlarm) {
             scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-                // Do not hold the mutex while startup itself is waiting for it.
-                restored.await()
-                ringMutex.withLock {
+                withRestoredRingMutex {
                     completeAlarmRinging()
                 }
             }
@@ -310,8 +308,7 @@ class ClockStateMachine(
     fun snoozeRinging() {
         if (_ringing.value?.isAlarm != true) return
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            restored.await()
-            ringMutex.withLock {
+            withRestoredRingMutex {
                 val fireAt = AlarmRules.snooze(0L, _snoozeMinutes.value, ZonedDateTime.now(clock))
                 completeAlarmRinging(snoozeAt = fireAt)
             }
@@ -319,16 +316,21 @@ class ClockStateMachine(
         triggerTick()
     }
 
-    /** Internal for fault-injection tests; production callers hold [ringMutex]. */
+    /** Callers use [withRestoredRingMutex], which is also safe for fault injection. */
     internal suspend fun completeAlarmRinging(snoozeAt: Long? = null, expiredOnly: Boolean = false) {
         val visible = _ringing.value?.takeIf { it.isAlarm } ?: return
         val current = recovery.active?.takeIf { it.id == visible.id } ?: return
         fun live(fire: AlarmFire) = fire.autoStopAtEpochMs?.let { it > clock.millis() } ?: true
         if (expiredOnly && live(current)) return
         ensureSnoozesLoaded()
+        // Timeout consumes every expired active/pending fire, not just the
+        // visible one: a removed one-shot still needs its durable disable.
+        val expired = if (expiredOnly) {
+            (listOf(current) + recovery.pending).filterNot(::live)
+        } else listOf(current)
         // Completing disable/rearm is idempotent. Never leave a one-shot pending
         // merely because its user action raced its initial activation callback.
-        finishFireTransitionsLocked(if (expiredOnly) listOf(current).filterNot(::live) else listOf(current))
+        finishFireTransitionsLocked(expired)
         val nextSnoozes = _snoozeUntil.toMutableMap().apply {
             if (snoozeAt == null) remove(current.id) else this[current.id] = snoozeAt
         }
@@ -366,9 +368,9 @@ class ClockStateMachine(
     /** A timer never ends the sound/recovery of a queued alarm before its durable promotion. */
     private fun advanceAfterTimerRing(timerId: String) {
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            ringMutex.withLock {
+            withRestoredRingMutex {
                 val visible = _ringing.value
-                if (visible == null || visible.isAlarm || visible.id != timerId) return@withLock
+                if (visible == null || visible.isAlarm || visible.id != timerId) return@withRestoredRingMutex
                 val now = clock.millis()
                 fun live(fire: AlarmFire) = fire.autoStopAtEpochMs?.let { it > now } ?: true
                 // recovery.active is only the first queued alarm while a timer
@@ -378,7 +380,7 @@ class ClockStateMachine(
                 val pending = queued.filter(::live)
                 val next = pending.firstOrNull()
                 val advanced = RingingRecovery(next, pending.drop(1))
-                if (!persistRinging(advanced)) return@withLock
+                if (!persistRinging(advanced)) return@withRestoredRingMutex
                 ringer.stop()
                 recovery = advanced
                 if (next != null) activate(next) else {
@@ -389,17 +391,23 @@ class ClockStateMachine(
         }
     }
 
+    /**
+     * Startup restoration itself takes [ringMutex]. Wait before taking it, never
+     * across it, so no early timer, timeout or user action can overwrite recovery.
+     */
+    private suspend inline fun <T> withRestoredRingMutex(block: () -> T): T {
+        restored.await()
+        return ringMutex.withLock { block() }
+    }
+
     /** Persistence precedes sound for both the initial ring and every promotion. */
     fun ring(alarmId: String, autoStopAtEpochMs: Long? = null) {
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            // An early alarm must never hold this mutex across the readiness wait:
-            // startup restoration acquires the same mutex before becoming ready.
-            restored.await()
-            ringMutex.withLock {
+            withRestoredRingMutex {
                 ensureSnoozesLoaded()
-                if (recovery.active?.id == alarmId || recovery.pending.any { it.id == alarmId }) return@withLock
+                if (recovery.active?.id == alarmId || recovery.pending.any { it.id == alarmId }) return@withRestoredRingMutex
                 val alarm = alarmRepository?.findById(alarmId)
-                if (alarmRepository != null && alarm == null) return@withLock
+                if (alarmRepository != null && alarm == null) return@withRestoredRingMutex
                 val wasSnoozed = _snoozeUntil.containsKey(alarmId)
                 val fire = AlarmFire(
                     id = alarmId,
@@ -415,7 +423,7 @@ class ClockStateMachine(
                 val snoozes = _snoozeUntilSnapshot().minus(alarmId)
                 // Consuming a snooze and adding its ring is also a single write.
                 // On failure the old active, sound and snooze remain recoverable.
-                if (!persistRinging(next, snoozes)) return@withLock
+                if (!persistRinging(next, snoozes)) return@withRestoredRingMutex
                 _snoozeUntil.remove(alarmId)
                 if (wasSnoozed) _clearedSnoozeIds.add(alarmId)
                 recovery = next
@@ -457,7 +465,7 @@ class ClockStateMachine(
     /** Consumed one-shots disable once; repeat/driver reconciliation is idempotent. */
     private fun finishFireTransitions() {
         scope.launch {
-            ringMutex.withLock { finishFireTransitionsLocked(listOfNotNull(recovery.active)) }
+            withRestoredRingMutex { finishFireTransitionsLocked(listOfNotNull(recovery.active)) }
         }
     }
 
@@ -491,7 +499,7 @@ class ClockStateMachine(
         val active = recovery.active ?: return
         if (active.autoStopAtEpochMs?.let { it > clock.millis() } != false) return
         scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            ringMutex.withLock { completeAlarmRinging(expiredOnly = true) }
+            withRestoredRingMutex { completeAlarmRinging(expiredOnly = true) }
         }
     }
 
