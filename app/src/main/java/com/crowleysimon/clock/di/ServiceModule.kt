@@ -8,8 +8,10 @@ import com.crowleysimon.clock.service.AlarmScheduler
 import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.clock.service.ClockStateMachine
 import com.crowleysimon.clock.service.Ringer
+import com.crowleysimon.clock.service.ScheduleReconciler
 import com.crowleysimon.clock.settings.SettingsStore
 import com.crowleysimon.clock.status.ClockStatusStore
+import com.crowleysimon.clock.timer.DurationClock
 import com.crowleysimon.clock.timer.TimerStore
 import dagger.Module
 import dagger.Provides
@@ -72,6 +74,8 @@ object ServiceModule {
         settings: SettingsStore,
         timerStore: TimerStore,
         statusStore: ClockStatusStore,
+        durations: DurationClock,
+        reconciler: ScheduleReconciler,
     ): ClockStateMachine = ClockStateMachine(
         scope = scope,
         clock = clock,
@@ -81,6 +85,8 @@ object ServiceModule {
         settings = settings,
         timerStore = timerStore,
         statusStore = statusStore,
+        durations = durations,
+        reconciler = reconciler,
     )
 
     @Provides
@@ -88,5 +94,5 @@ object ServiceModule {
     fun connection(
         @ApplicationContext context: Context,
         machine: ClockStateMachine,
-    ): ClockConnection = ClockConnection(context, machine)
+    ): ClockConnection = ClockConnection(context = context, machine = machine)
 }

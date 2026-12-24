@@ -177,6 +177,11 @@ class RingingFlowTest {
         return Robolectric.buildService(ClockService::class.java, intent).create().get()
     }
 
+    private fun ringAlarm(alarmId: String) {
+        machine.ring(alarmId)
+        assertTrue("$alarmId reaches the real ringing state", pumpUntil { machine.ringing.value?.id == alarmId })
+    }
+
     // -- the timer ring --------------------------------------------------------
 
     @Test
@@ -251,7 +256,7 @@ class RingingFlowTest {
         seedAlarm("morning", "DAILY")
         shadowOf(activity).clearNextStartedActivities()
 
-        machine.ring("morning")
+        ringAlarm("morning")
 
         val started = shadowOf(activity).nextStartedActivity
         assertNotNull("the alarm popped the ringing face", started)
@@ -271,7 +276,7 @@ class RingingFlowTest {
         startClockService()
         seedAlarm("morning", "DAILY")
 
-        machine.ring("morning")
+        ringAlarm("morning")
 
         val notification = posted(Notifications.ID_RINGING)
         assertNotNull("a ringing notification is posted", notification)
@@ -291,7 +296,7 @@ class RingingFlowTest {
     fun okOnARingingAlarmDismissesItAndTheFaceFinishes() {
         composeRule.waitForIdle()
         seedAlarm("morning", "DAILY")
-        machine.ring("morning")
+        ringAlarm("morning")
 
         val face = launchRingingFace()
         pressOn(face, KeyEvent.KEYCODE_DPAD_CENTER)
@@ -309,7 +314,7 @@ class RingingFlowTest {
     fun callOnARingingAlarmSnoozesItAndRearmsTheFireAtNowPlusTheSnoozeLength() {
         composeRule.waitForIdle()
         seedAlarm("morning", "DAILY")
-        machine.ring("morning")
+        ringAlarm("morning")
         assertTrue(pumpUntil { machine.ringing.value != null })
         settle()
 
@@ -337,7 +342,7 @@ class RingingFlowTest {
     fun theServiceSnoozeIntentRoutesIntoTheRealMachine() {
         composeRule.waitForIdle()
         seedAlarm("morning", "DAILY")
-        machine.ring("morning")
+        ringAlarm("morning")
         assertTrue(pumpUntil { machine.ringing.value != null })
 
         // Exactly what the notification's Snooze button fires.
@@ -353,7 +358,7 @@ class RingingFlowTest {
     fun theServiceDismissIntentRoutesIntoTheRealMachine() {
         composeRule.waitForIdle()
         seedAlarm("morning", "ONCE")
-        machine.ring("morning")
+        ringAlarm("morning")
         assertTrue(pumpUntil { machine.ringing.value != null })
 
         val intent = Intent(context, ClockService::class.java).setAction(Notifications.ACTION_DISMISS)
@@ -442,7 +447,7 @@ class RingingFlowTest {
         composeRule.waitForIdle()
         startClockService()
         seedAlarm("morning", "DAILY")
-        machine.ring("morning")
+        ringAlarm("morning")
 
         val notification = posted(Notifications.ID_RINGING)
         assertNotNull(notification)
@@ -458,7 +463,7 @@ class RingingFlowTest {
         composeRule.waitForIdle()
         startClockService()
         seedAlarm("group-alert", "DAILY")
-        machine.ring("group-alert")
+        ringAlarm("group-alert")
 
         val notification = posted(Notifications.ID_RINGING)
         assertNotNull(notification)
@@ -557,7 +562,7 @@ class RingingFlowTest {
     fun backOnARingingAlarmDismissesItLikeOk() {
         composeRule.waitForIdle()
         seedAlarm("back-dismiss", "DAILY")
-        machine.ring("back-dismiss")
+        ringAlarm("back-dismiss")
 
         val face = launchRingingFace()
         pressOn(face, KeyEvent.KEYCODE_BACK)
@@ -570,7 +575,7 @@ class RingingFlowTest {
     fun enterOnARingingAlarmDismissesItLikeOk() {
         composeRule.waitForIdle()
         seedAlarm("enter-dismiss", "DAILY")
-        machine.ring("enter-dismiss")
+        ringAlarm("enter-dismiss")
 
         val face = launchRingingFace()
         pressOn(face, KeyEvent.KEYCODE_ENTER)

@@ -12,11 +12,14 @@ import androidx.compose.ui.test.waitUntilAtLeastOneExists
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.R
+import com.crowleysimon.clock.data.AlarmDao
+import com.crowleysimon.clock.data.AlarmEntity
 import com.crowleysimon.clock.service.ClockStateMachine
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
 import javax.inject.Inject
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -25,6 +28,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 /**
  * The ringing face is a full-screen activity of its own (it never goes through
@@ -49,6 +53,9 @@ class RingingHintBarTest {
     @Inject
     lateinit var machine: ClockStateMachine
 
+    @Inject
+    lateinit var dao: AlarmDao
+
     @Before
     fun setUp() {
         hiltRule.inject()
@@ -58,7 +65,14 @@ class RingingHintBarTest {
         ApplicationProvider.getApplicationContext<Context>().getString(id)
 
     private fun bringUpRingingFace() {
+        runBlocking {
+            dao.upsert(AlarmEntity("morning", 7, 30, "DAILY", true, 0, 0))
+        }
         machine.ring("morning")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            ShadowLooper.idleMainLooper()
+            machine.ringing.value?.id == "morning"
+        }
         Robolectric.buildActivity(RingingActivity::class.java).setup()
         composeRule.waitUntilAtLeastOneExists(
             hasText(str(R.string.ringing_action_snooze)),

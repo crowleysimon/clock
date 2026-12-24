@@ -29,7 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.crowleysimon.clock.LocalClock
 import com.crowleysimon.clock.R
 import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.clock.stopwatch.StopwatchRules
@@ -83,9 +82,9 @@ fun StopwatchScreen(
     modifier: Modifier = Modifier,
 ) {
     val stopwatch by connection.stopwatch.collectAsStateWithLifecycle()
-    val clock = LocalClock.current
-    val now by remember { nowTicker({ clock.millis() }, 100L) }
-        .collectAsStateWithLifecycle(initialValue = clock.millis())
+    val initialNow = connection.durationNowMs()
+    val now by remember { nowTicker(connection::durationNowMs, 100L) }
+        .collectAsStateWithLifecycle(initialValue = initialNow)
 
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val listFocus = remember { FocusRequester() }
@@ -117,7 +116,7 @@ fun StopwatchScreen(
 
     Column(modifier = modifier.fillMaxSize().testTag("stopwatch-tab")) {
         Text(
-            text = Formatters.stopwatch(StopwatchRules.elapsed(stopwatch, now)),
+            text = Formatters.stopwatch(connection.stopwatchElapsedMs(stopwatch, now)),
             style = MaterialTheme.typography.displayMedium.copy(
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum",

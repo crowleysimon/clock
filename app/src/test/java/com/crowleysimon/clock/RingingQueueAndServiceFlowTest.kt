@@ -154,8 +154,9 @@ class RingingQueueAndServiceFlowTest {
         assertTrue(
             "second alarm snooze fire armed",
             scheduled.any {
-                shadowOf(checkNotNull(it.operation)).savedIntent
-                    .getStringExtra(AlarmScheduler.EXTRA_ALARM_ID) == "second"
+                it.operation?.let(::shadowOf)?.savedIntent?.data?.let { uri ->
+                    uri.scheme == "clock" && uri.host == "alarm" && uri.lastPathSegment == "second"
+                } == true
             },
         )
     }

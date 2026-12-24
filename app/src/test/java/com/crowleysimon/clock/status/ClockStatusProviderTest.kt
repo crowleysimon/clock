@@ -30,9 +30,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
+@Config(application = android.app.Application::class)
 class ClockStatusProviderTest {
 
     private lateinit var context: Context
@@ -105,40 +107,55 @@ class ClockStatusProviderTest {
             machine.saveAlarm(alarm)
             shadowOf(Looper.getMainLooper()).idle()
 
-            queryRow().let { row ->
-                assertEquals("Alarm 07:00", row?.text)
-                assertEquals(FamilyStatusContract.Clock.KIND_ALARM, row?.kind)
-                assertEquals(
-                    ZonedDateTime.of(2026, 6, 15, 7, 0, 0, 0, zone).toInstant().toEpochMilli(),
-                    row?.targetEpochMs,
-                )
-            }
+            assertTrue(
+                "the alarm snapshot is published: ${queryRow()} (alarms=${machine.alarms.value})",
+                pumpUntil {
+                    queryRow()?.let {
+                        it.text == "Alarm 07:00" &&
+                            it.kind == FamilyStatusContract.Clock.KIND_ALARM &&
+                            it.targetEpochMs == ZonedDateTime.of(2026, 6, 15, 7, 0, 0, 0, zone)
+                                .toInstant().toEpochMilli()
+                    } == true
+                },
+            )
 
             // Start a 04:30 timer: timer takes priority over alarm.
             val timerId = machine.startTimer(4 * 60_000L + 30_000L)
             shadowOf(Looper.getMainLooper()).idle()
 
-            queryRow().let { row ->
-                assertEquals("Timer 04:30", row?.text)
-                assertEquals(FamilyStatusContract.Clock.KIND_TIMER, row?.kind)
-                assertEquals(startEpoch + 4 * 60_000L + 30_000L, row?.targetEpochMs)
-            }
+            // The provider follows the state machine and observer asynchronously.
+            assertTrue(
+                "the timer snapshot is published: ${queryRow()} (store=${statusStore.read()}, timers=${machine.timers.value})",
+                pumpUntil {
+                    queryRow()?.let {
+                        it.text == "Timer 04:30" && it.kind == FamilyStatusContract.Clock.KIND_TIMER &&
+                            it.targetEpochMs == startEpoch + 4 * 60_000L + 30_000L
+                    } == true
+                },
+            )
 
             // Cancel timer: falls back to the enabled 07:00 alarm.
             machine.cancelTimer(timerId)
             shadowOf(Looper.getMainLooper()).idle()
 
-            queryRow().let { row ->
-                assertEquals("Alarm 07:00", row?.text)
-                assertEquals(FamilyStatusContract.Clock.KIND_ALARM, row?.kind)
-            }
+            assertTrue(
+                "the alarm snapshot returns after timer cancellation: ${queryRow()}",
+                pumpUntil {
+                    queryRow()?.let {
+                        it.text == "Alarm 07:00" && it.kind == FamilyStatusContract.Clock.KIND_ALARM
+                    } == true
+                },
+            )
 
             // Delete alarm: snapshot clears and cursor is empty.
             machine.deleteAlarm(alarm.id)
             shadowOf(Looper.getMainLooper()).idle()
 
-            assertEquals(null, queryRow())
-            assertTrue("Expected ContentObserver notifications", notifications.get() >= 4)
+            assertTrue("the snapshot clears: ${queryRow()}", pumpUntil { queryRow() == null })
+            assertTrue(
+                "Expected ContentObserver notifications",
+                pumpUntil { notifications.get() >= 4 },
+            )
         } finally {
             context.contentResolver.unregisterContentObserver(observer)
             scope.cancel()
@@ -176,6 +193,15 @@ class ClockStatusProviderTest {
                 label = cursor.getString(cursor.getColumnIndexOrThrow(FamilyStatusContract.Clock.COL_LABEL)),
             )
         }
+
+    private fun pumpUntil(condition: () -> Boolean): Boolean {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        return condition()
+    }
 
     private fun assertThrowsUnsupported(block: () -> Unit) {
         try {

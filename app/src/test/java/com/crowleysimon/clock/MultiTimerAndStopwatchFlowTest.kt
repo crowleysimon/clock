@@ -149,8 +149,8 @@ class MultiTimerAndStopwatchFlowTest {
         val first = machine.timers.value[0]
         val second = machine.timers.value[1]
         assertTrue(
-            "AlarmManager initially armed for earliest timer",
-            pumpUntil { timerFire()?.triggerAtTime == first.endsAt },
+            "AlarmManager initially armed for earliest timer in elapsed realtime",
+            pumpUntil { timerFire()?.triggerAtTime == first.endsAtElapsed },
         )
 
         // Digit 1 targets timer 1 (row 0 is unnumbered "New timer").
@@ -164,8 +164,8 @@ class MultiTimerAndStopwatchFlowTest {
             pumpUntil { machine.timers.value.map { it.id } == listOf(second.id) },
         )
         assertTrue(
-            "AlarmManager re-armed for timer 2's end",
-            pumpUntil { timerFire()?.triggerAtTime == second.endsAt },
+            "AlarmManager re-armed timer 2's elapsed-realtime end",
+            pumpUntil { timerFire()?.triggerAtTime == second.endsAtElapsed },
         )
         assertEquals(1, machine.running.value?.timerCount)
     }
