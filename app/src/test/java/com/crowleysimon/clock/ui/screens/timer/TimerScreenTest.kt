@@ -2,21 +2,12 @@ package com.crowleysimon.clock.ui.screens.timer
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isSelected
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
 import com.crowleysimon.clock.LocalClock
 import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.clock.service.ClockStateMachine
 import com.crowleysimon.clock.testing.FakeRinger
 import com.crowleysimon.clock.testing.MutableClock
+import com.crowleysimon.clock.testing.robots.timerscreens.TimerScreenRobot
 import com.crowleysimon.clock.ui.ClockRoot
 import com.crowleysimon.clock.ui.nav.AppController
 import com.crowleysimon.clock.ui.nav.HardwareKey
@@ -44,7 +35,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class TimerScreenTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = TimerScreenRobot()
 
     private val clock = MutableClock(nowMillis = 1_000)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -85,19 +76,12 @@ class TimerScreenTest {
         }
     }
 
-    private fun press(keys: List<Key>) {
-        keys.forEach { key ->
-            composeRule.onRoot().performKeyInput { pressKey(key) }
-            composeRule.waitForIdle()
-        }
-    }
+    private fun press(keys: List<Key>) = composeRule.press(keys)
 
     private fun press(key: Key) = press(listOf(key))
 
     /** The tab-bar node: ScreenHeader titles share the tab's text, so select on state. */
-    private fun assertTabSelected(title: String) {
-        composeRule.onNode(hasText(title) and isSelected()).assertExists()
-    }
+    private fun assertTabSelected(title: String) = composeRule.assertTabSelected(title)
 
     @Test
     fun `the three home tabs cycle with left and right and wrap`() {
@@ -106,7 +90,7 @@ class TimerScreenTest {
         assertTabSelected("Timers")
         press(Key.DirectionRight)
         assertTabSelected("Alarms")
-        composeRule.onNodeWithText("Timers").assertIsNotSelected()
+        composeRule.assertTextNotSelected("Timers")
         press(Key.DirectionRight)
         assertTabSelected("Stopwatch")
         press(Key.DirectionRight)
@@ -120,8 +104,8 @@ class TimerScreenTest {
         machine.startTimer(60_000)
         setRoot()
 
-        composeRule.onNodeWithText("New timer").assertIsDisplayed()
-        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
+        composeRule.assertTextDisplayed("New timer")
+        composeRule.assertTextDisplayed("1 Timer · 1:00")
     }
 
     @Test
@@ -130,7 +114,7 @@ class TimerScreenTest {
 
         press(Key.DirectionCenter)
 
-        composeRule.onNodeWithText("0:00").assertIsDisplayed()
+        composeRule.assertTextDisplayed("0:00")
         composeRule.runOnIdle { assertEquals(Screen.TimerEntry, navigator.current) }
     }
 
@@ -140,14 +124,14 @@ class TimerScreenTest {
         press(Key.DirectionCenter) // entry
 
         press(listOf(Key.One, Key.Two, Key.Three))
-        composeRule.onNodeWithText("1:23").assertIsDisplayed()
+        composeRule.assertTextDisplayed("1:23")
 
         press(Key.Back)
-        composeRule.onNodeWithText("0:12").assertIsDisplayed()
+        composeRule.assertTextDisplayed("0:12")
         press(Key.Back)
-        composeRule.onNodeWithText("0:01").assertIsDisplayed()
+        composeRule.assertTextDisplayed("0:01")
         press(Key.Back)
-        composeRule.onNodeWithText("0:00").assertIsDisplayed()
+        composeRule.assertTextDisplayed("0:00")
         press(Key.Back)
         composeRule.runOnIdle { assertEquals(Screen.Home, navigator.current) }
     }
@@ -174,7 +158,7 @@ class TimerScreenTest {
         val timer = machine.timers.value.single()
         assertEquals(83_000L, timer.durationMs)
         assertEquals(84_000L, timer.endsAt)
-        composeRule.onNodeWithText("1 Timer · 1:23").assertIsDisplayed()
+        composeRule.assertTextDisplayed("1 Timer · 1:23")
     }
 
     @Test
@@ -183,11 +167,11 @@ class TimerScreenTest {
         setRoot()
 
         press(listOf(Key.DirectionDown, Key.DirectionCenter)) // focus the row, open dialog
-        composeRule.onNodeWithText("Cancel timer?").assertIsDisplayed()
-        composeRule.onNodeWithText("Cancel timer").performClick()
+        composeRule.assertTextDisplayed("Cancel timer?")
+        composeRule.clickText("Cancel timer")
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("1 Timer · 1:00").assertDoesNotExist()
+        composeRule.assertTextAbsent("1 Timer · 1:00")
         assertTrue(machine.timers.value.isEmpty())
     }
 
@@ -197,18 +181,18 @@ class TimerScreenTest {
         val secondId = machine.startTimer(120_000)
         setRoot()
 
-        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
-        composeRule.onNodeWithText("2 Timer · 2:00").assertIsDisplayed()
+        composeRule.assertTextDisplayed("1 Timer · 1:00")
+        composeRule.assertTextDisplayed("2 Timer · 2:00")
 
         press(Key.One)
 
-        composeRule.onNodeWithText("Cancel timer?").assertIsDisplayed()
-        composeRule.onNodeWithText("Cancel timer").performClick()
+        composeRule.assertTextDisplayed("Cancel timer?")
+        composeRule.clickText("Cancel timer")
         composeRule.waitForIdle()
 
         assertEquals(listOf(secondId), machine.timers.value.map { it.id })
         assertFalse(machine.timers.value.any { it.id == firstId })
-        composeRule.onNodeWithText("1 Timer · 2:00").assertIsDisplayed()
+        composeRule.assertTextDisplayed("1 Timer · 2:00")
     }
 
     @Test
@@ -216,13 +200,13 @@ class TimerScreenTest {
         machine.startTimer(60_000)
         setRoot()
 
-        composeRule.onNodeWithText("OK").assertDoesNotExist()
+        composeRule.assertTextAbsent("OK")
         press(Key.DirectionDown)
-        composeRule.onNodeWithText("OK").assertDoesNotExist()
-        composeRule.onNodeWithText("Cancel").assertDoesNotExist()
+        composeRule.assertTextAbsent("OK")
+        composeRule.assertTextAbsent("Cancel")
 
         press(Key.DirectionCenter)
-        composeRule.onNodeWithText("Cancel timer?").assertIsDisplayed()
+        composeRule.assertTextDisplayed("Cancel timer?")
     }
 
     @Test

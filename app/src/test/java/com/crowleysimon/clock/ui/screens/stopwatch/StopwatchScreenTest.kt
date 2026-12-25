@@ -2,21 +2,12 @@ package com.crowleysimon.clock.ui.screens.stopwatch
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
 import com.crowleysimon.clock.LocalClock
 import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.clock.service.ClockStateMachine
 import com.crowleysimon.clock.testing.FakeRinger
 import com.crowleysimon.clock.testing.MutableClock
+import com.crowleysimon.clock.testing.robots.timerscreens.StopwatchScreenRobot
 import com.crowleysimon.clock.ui.ClockRoot
 import com.crowleysimon.clock.ui.nav.AppController
 import com.crowleysimon.clock.ui.nav.Navigator
@@ -41,7 +32,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class StopwatchScreenTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = StopwatchScreenRobot()
 
     private val clock = MutableClock(nowMillis = 1_000)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -79,32 +70,27 @@ class StopwatchScreenTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText("New timer"), timeoutMillis = 5_000)
+        composeRule.awaitAnyText("New timer")
         press(listOf(Key.DirectionRight, Key.DirectionRight))
-        composeRule.waitUntilAtLeastOneExists(hasTestTag("stopwatch-elapsed"), timeoutMillis = 5_000)
+        composeRule.awaitElapsedReadout()
     }
 
-    private fun press(keys: List<Key>) {
-        keys.forEach { key ->
-            composeRule.onRoot().performKeyInput { pressKey(key) }
-            composeRule.waitForIdle()
-        }
-    }
+    private fun press(keys: List<Key>) = composeRule.press(keys)
 
     @Test
     fun `starting runs the readout from the ticker and switches the control to Pause`() {
         setStopwatchTab()
 
-        composeRule.onNodeWithTag("stopwatch-elapsed").assert(hasText("00:00.00"))
-        composeRule.onNodeWithText("Start").assertIsDisplayed()
+        composeRule.assertElapsed("00:00.00")
+        composeRule.assertTextDisplayed("Start")
 
         press(listOf(Key.DirectionCenter)) // OK on Start
         composeRule.runOnIdle { clock.nowMillis = 2_500 } // 1_500 after startedAt = 1_000
 
-        composeRule.waitUntilAtLeastOneExists(hasText("00:01.50"), timeoutMillis = 5_000)
-        composeRule.onNodeWithText("00:01.50").assertIsDisplayed()
-        composeRule.onNodeWithText("Pause").assertIsDisplayed()
-        composeRule.onNodeWithText("Start").assertDoesNotExist()
+        composeRule.awaitAnyText("00:01.50")
+        composeRule.assertTextDisplayed("00:01.50")
+        composeRule.assertTextDisplayed("Pause")
+        composeRule.assertTextAbsent("Start")
         assertTrue(machine.stopwatch.value.running)
     }
 
@@ -114,15 +100,15 @@ class StopwatchScreenTest {
 
         press(listOf(Key.DirectionCenter)) // Start
         composeRule.runOnIdle { clock.nowMillis = 3_000 } // elapsed 2_000
-        composeRule.waitUntilAtLeastOneExists(hasText("00:02.00"), timeoutMillis = 5_000)
+        composeRule.awaitAnyText("00:02.00")
 
         press(listOf(Key.DirectionCenter)) // OK on Pause
         composeRule.runOnIdle { clock.nowMillis = 60_000 }
 
-        composeRule.onNodeWithTag("stopwatch-elapsed").assert(hasText("00:02.00"))
-        composeRule.onNodeWithText("Resume").assertIsDisplayed()
-        composeRule.onNodeWithText("Pause").assertDoesNotExist()
-        composeRule.onNodeWithText("Lap").assertDoesNotExist()
+        composeRule.assertElapsed("00:02.00")
+        composeRule.assertTextDisplayed("Resume")
+        composeRule.assertTextAbsent("Pause")
+        composeRule.assertTextAbsent("Lap")
     }
 
     @Test
@@ -131,14 +117,14 @@ class StopwatchScreenTest {
 
         press(listOf(Key.DirectionCenter)) // Start
         composeRule.runOnIdle { clock.nowMillis = 3_000 } // elapsed 2_000
-        composeRule.waitUntilAtLeastOneExists(hasText("00:02.00"), timeoutMillis = 5_000)
+        composeRule.awaitAnyText("00:02.00")
         press(listOf(Key.DirectionCenter)) // Pause
         composeRule.runOnIdle { clock.nowMillis = 10_000 }
 
         press(listOf(Key.DirectionCenter)) // OK on Resume
         composeRule.runOnIdle { clock.nowMillis = 11_500 }
 
-        composeRule.waitUntilAtLeastOneExists(hasText("00:03.50"), timeoutMillis = 5_000)
+        composeRule.awaitAnyText("00:03.50")
         assertEquals(10_000L, machine.stopwatch.value.startedAt)
     }
 
@@ -151,8 +137,8 @@ class StopwatchScreenTest {
         press(listOf(Key.DirectionDown)) // focus the Lap row
         press(listOf(Key.DirectionCenter)) // Lap
 
-        composeRule.onNodeWithText("Lap 1 · 00:01.00 · +00:01.00").assertIsDisplayed()
-        composeRule.onNodeWithText("Pause").assertIsDisplayed()
+        composeRule.assertTextDisplayed("Lap 1 · 00:01.00 · +00:01.00")
+        composeRule.assertTextDisplayed("Pause")
         assertEquals(listOf(1_000L), machine.stopwatch.value.laps)
     }
 
@@ -163,13 +149,13 @@ class StopwatchScreenTest {
         press(listOf(Key.DirectionCenter)) // Start
         composeRule.runOnIdle { clock.nowMillis = 2_000 } // elapsed 1_000
         press(listOf(Key.DirectionDown, Key.DirectionCenter)) // Lap
-        composeRule.waitUntilAtLeastOneExists(hasText("Lap 1 · 00:01.00 · +00:01.00"), timeoutMillis = 5_000)
+        composeRule.awaitAnyText("Lap 1 · 00:01.00 · +00:01.00")
         press(listOf(Key.DirectionDown)) // focus Reset (row 2)
         press(listOf(Key.DirectionCenter)) // Reset
 
-        composeRule.onNodeWithTag("stopwatch-elapsed").assert(hasText("00:00.00"))
-        composeRule.onNodeWithText("Lap 1 · 00:01.00 · +00:01.00").assertDoesNotExist()
-        composeRule.onNodeWithText("Start").assertIsDisplayed()
+        composeRule.assertElapsed("00:00.00")
+        composeRule.assertTextAbsent("Lap 1 · 00:01.00 · +00:01.00")
+        composeRule.assertTextDisplayed("Start")
         assertTrue(machine.stopwatch.value.laps.isEmpty())
     }
 
@@ -195,7 +181,7 @@ class StopwatchScreenTest {
         // wrapping through the three controls back to Pause.
         press(listOf(Key.DirectionUp)) // back to the top (Pause)
         press(List(3) { Key.DirectionDown }) // Pause → Lap → Reset → Lap 12
-        composeRule.onNodeWithText("Lap 12 · 00:12.00 · +00:01.00").assertIsDisplayed()
+        composeRule.assertTextDisplayed("Lap 12 · 00:12.00 · +00:01.00")
 
         // OK on a lap row does nothing, so the untouched run proves the focus
         // really sits on a lap: without lap targets these three Downs wrap to
@@ -207,7 +193,7 @@ class StopwatchScreenTest {
         // Keep walking to the oldest lap: the list scrolls the overflowed row
         // into view instead of staying pinned to the controls.
         press(List(11) { Key.DirectionDown }) // Lap 12 → … → Lap 1
-        composeRule.onNodeWithText("Lap 1 · 00:01.00 · +00:01.00").assertIsDisplayed()
+        composeRule.assertTextDisplayed("Lap 1 · 00:01.00 · +00:01.00")
         press(listOf(Key.DirectionCenter)) // still a no-op on a lap row
         assertTrue(machine.stopwatch.value.running)
         assertEquals(12, machine.stopwatch.value.laps.size)
@@ -217,8 +203,8 @@ class StopwatchScreenTest {
     fun `the hint bar advertises Settings only`() {
         setStopwatchTab()
 
-        composeRule.onNodeWithText("Settings").assertIsDisplayed()
-        composeRule.onNodeWithText("1-3").assertDoesNotExist()
-        composeRule.onNodeWithText("OK").assertDoesNotExist()
+        composeRule.assertTextDisplayed("Settings")
+        composeRule.assertTextAbsent("1-3")
+        composeRule.assertTextAbsent("OK")
     }
 }

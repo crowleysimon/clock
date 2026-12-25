@@ -2,13 +2,7 @@ package com.crowleysimon.clock
 
 import android.view.KeyEvent
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.test.pressKey
-import com.crowleysimon.clock.testing.dispatchKey
+import com.crowleysimon.clock.testing.robots.ClockAppRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -37,7 +31,7 @@ class HomeAlarmFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val app = ClockAppRobot()
 
     @Inject lateinit var clock: Clock
 
@@ -50,32 +44,32 @@ class HomeAlarmFlowTest {
     private fun onceRow(): String {
         val now = clock.instant().atZone(clock.zone)
         val day = if (now.toLocalTime().isBefore(LocalTime.of(7, 0))) "Today" else "Tomorrow"
-        return "1 07:00 $day · ${composeRule.activity.getString(R.string.repeat_once)} ✓"
+        return "1 07:00 $day · ${app.activity.getString(R.string.repeat_once)} ✓"
     }
 
     @Test
     fun savingANewAlarmThroughTheKeypadListsTheRow() {
-        val activity = composeRule.activity
-        composeRule.waitForIdle()
+        val activity = app.activity
+        app.waitForIdle()
 
         // Home → Alarms tab (the compose focus system cycles Left/Right).
-        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
-        composeRule.waitForIdle()
+        app.pressKey(Key.DirectionRight)
+        app.waitForIdle()
 
         // Call on the Alarms tab opens the new-alarm editor — the REAL activity
         // dispatch path (dispatchKeyEvent → AppController → override).
-        composeRule.runOnUiThread { activity.dispatchKey(KeyEvent.KEYCODE_CALL) }
-        composeRule.waitUntilExactlyOneExists(
-            hasText(activity.getString(R.string.alarm_new_title)),
+        app.runOnUiThread { app.dispatchHardware(KeyEvent.KEYCODE_CALL) }
+        app.awaitExactText(
+            activity.getString(R.string.alarm_new_title),
             timeoutMillis = 5_000,
         )
 
         // The editor prefills 07:00 (the new-alarm default); OK saves and pops.
-        composeRule.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
-        composeRule.waitForIdle()
+        app.pressKey(Key.DirectionCenter)
+        app.waitForIdle()
 
-        composeRule.waitUntilExactlyOneExists(
-            hasText(onceRow()),
+        app.awaitExactText(
+            onceRow(),
             timeoutMillis = 5_000,
         )
     }

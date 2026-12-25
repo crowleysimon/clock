@@ -1,14 +1,5 @@
 package com.crowleysimon.clock.ui.screens.ringing
 
-import android.os.Looper
-import android.view.KeyEvent
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.unit.height
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.R
 import com.crowleysimon.clock.alarm.Repeat
@@ -17,11 +8,11 @@ import com.crowleysimon.clock.data.AlarmEntity
 import com.crowleysimon.clock.service.ClockStateMachine
 import com.crowleysimon.clock.settings.HintBarStyle
 import com.crowleysimon.clock.settings.SettingsStore
-import com.crowleysimon.clock.testing.dispatchKey
+import com.crowleysimon.clock.testing.robots.ScreenTestHarness
+import com.crowleysimon.clock.testing.robots.ringingscreens.RingingActivityRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.time.Duration
 import javax.inject.Inject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
@@ -29,11 +20,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLooper
 
 /**
  * The ringing activity actually launched, so the face a user sees over the
@@ -50,7 +38,8 @@ class RingingActivityRenderTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createComposeRule()
+    val harness = ScreenTestHarness()
+    private val ringing = RingingActivityRobot(harness)
 
     @Inject
     lateinit var machine: ClockStateMachine
@@ -76,11 +65,7 @@ class RingingActivityRenderTest {
      */
     private fun startExpiringTimer(durationMs: Long = 50) {
         machine.startTimer(durationMs = durationMs)
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            ShadowLooper.idleMainLooper()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
-            machine.ringing.value != null
-        }
+        ringing.awaitTimerRinging(machine)
     }
 
     /**
@@ -95,24 +80,21 @@ class RingingActivityRenderTest {
             }
         }
         machine.ring("morning")
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            ShadowLooper.idleMainLooper()
-            machine.ringing.value?.id == "morning"
-        }
+        ringing.awaitAlarmRinging(machine, "morning", timeoutMillis = 10_000)
     }
 
     @Test
     fun `a ringing alarm shows the headline, the Alarm label and snooze and dismiss hints`() {
         ringAlarm()
+        ringing.launch()
 
-        Robolectric.buildActivity(RingingActivity::class.java).setup()
-
-        composeRule.onNodeWithText(str(R.string.ringing_timer_title)).assertExists()
-        composeRule.onNodeWithText(str(R.string.ringing_alarm_text)).assertExists()
-        // An alarm is the one case with a choice to make, so both hints show.
-        composeRule.onNodeWithText(str(R.string.ringing_action_snooze)).assertExists()
-        composeRule.onNodeWithText(str(R.string.ringing_action_dismiss)).assertExists()
-        composeRule.onNodeWithText(str(R.string.ringing_any_key_dismiss)).assertDoesNotExist()
+        ringing.assertAlarmFaceIsDisplayed(
+            headline = str(R.string.ringing_timer_title),
+            alarmLabel = str(R.string.ringing_alarm_text),
+            snoozeHint = str(R.string.ringing_action_snooze),
+            dismissHint = str(R.string.ringing_action_dismiss),
+            anyKeyHint = str(R.string.ringing_any_key_dismiss),
+        )
     }
 
     @Test
@@ -131,37 +113,34 @@ class RingingActivityRenderTest {
             )
         }
         ringAlarm()
+        ringing.launch()
 
-        Robolectric.buildActivity(RingingActivity::class.java).setup()
-
-        composeRule.onNodeWithText(str(R.string.ringing_timer_title)).assertExists()
-        composeRule.waitUntil(timeoutMillis = 10_000) {
-            ShadowLooper.idleMainLooper()
-            composeRule.onAllNodesWithText("07:30").fetchSemanticsNodes().isNotEmpty()
-        }
+        ringing.assertHeadlineExists(str(R.string.ringing_timer_title))
+        ringing.awaitAlarmTime("07:30")
     }
 
     @Test
     fun ringingFaceShowsTheTimerDuration() {
         startExpiringTimer(durationMs = 1_000)
+        ringing.launch()
 
-        Robolectric.buildActivity(RingingActivity::class.java).setup()
-
-        composeRule.onNodeWithText(str(R.string.ringing_timer_title)).assertExists()
-        composeRule.onNodeWithText("0:01").assertExists()
+        ringing.assertTimerDurationIsDisplayed(
+            headline = str(R.string.ringing_timer_title),
+            duration = "0:01",
+        )
     }
 
     @Test
     fun `a ringing timer shows the Timer label and the any-key hint only`() {
         startExpiringTimer()
+        ringing.launch()
 
-        Robolectric.buildActivity(RingingActivity::class.java).setup()
-
-        composeRule.onNodeWithText(str(R.string.ringing_timer_title)).assertExists()
-        composeRule.onNodeWithText(str(R.string.timer_row_label)).assertExists()
-        composeRule.onNodeWithText(str(R.string.ringing_any_key_dismiss)).assertExists()
-        // No snooze: a finished timer has nothing left to postpone.
-        composeRule.onNodeWithText(str(R.string.ringing_action_snooze)).assertDoesNotExist()
+        ringing.assertTimerFaceIsDisplayed(
+            headline = str(R.string.ringing_timer_title),
+            timerLabel = str(R.string.timer_row_label),
+            anyKeyHint = str(R.string.ringing_any_key_dismiss),
+            snoozeHint = str(R.string.ringing_action_snooze),
+        )
     }
 
     /**
@@ -174,93 +153,66 @@ class RingingActivityRenderTest {
     @Config(qualifiers = "w640dp-h960dp")
     fun theRingingTitleSitsInTheMiddleHalfOfATallFace() {
         ringAlarm()
+        ringing.launch()
 
-        Robolectric.buildActivity(RingingActivity::class.java).setup()
-
-        val face = composeRule.onRoot().getUnclippedBoundsInRoot()
-        val title = composeRule.onNodeWithText(str(R.string.ringing_timer_title))
-            .getUnclippedBoundsInRoot()
-        val titleCenter = title.top + title.height * 0.5f
-        val middleTop = face.top + face.height * 0.25f
-        val middleBottom = face.bottom - face.height * 0.25f
-
-        assertTrue(
-            "the title must clear the notification region " +
-                "(title centre=$titleCenter, face=$face)",
-            titleCenter >= middleTop && titleCenter <= middleBottom,
-        )
+        ringing.assertTitleSitsInTheMiddleHalf(str(R.string.ringing_timer_title))
     }
 
     @Test
     fun `Call on a ringing alarm snoozes it and clears the ring`() {
         ringAlarm()
-        val activity = Robolectric.buildActivity(RingingActivity::class.java).setup()
+        val activity = ringing.launch()
 
-        activity.get().dispatchKey(KeyEvent.KEYCODE_CALL)
+        ringing.dispatchCall()
 
         // The ring is over the moment the user snoozes: the activity's own
         // collector finishes it, which is the visible end of the snooze.
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            machine.ringing.value == null
-        }
-        assertTrue(activity.get().isFinishing)
+        ringing.awaitRingingCleared(machine)
+        assertTrue(activity.isFinishing)
     }
 
     @Test
     fun `OK on a ringing alarm dismisses it and leaves the alarm disabled-free`() {
         ringAlarm()
-        val activity = Robolectric.buildActivity(RingingActivity::class.java).setup()
+        val activity = ringing.launch()
 
-        activity.get().dispatchKey(KeyEvent.KEYCODE_DPAD_CENTER)
+        ringing.dismissAlarmWithOk()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            machine.ringing.value == null
-        }
-        assertTrue(activity.get().isFinishing)
+        ringing.awaitRingingCleared(machine)
+        assertTrue(activity.isFinishing)
     }
 
     @Test
     fun `the activity finishes itself once nothing is ringing`() {
-        val activity = Robolectric.buildActivity(RingingActivity::class.java).setup()
+        val activity = ringing.launch()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            activity.get().isFinishing
-        }
+        ringing.awaitActivityFinishing(activity)
         // A ringing activity that outlives its ring would sit over the lock
         // screen with nothing to dismiss.
-        assertTrue(activity.get().isFinishing)
+        assertTrue(activity.isFinishing)
     }
 
     @Test
     fun `tapping the any-key hint dismisses a ringing timer like a key does`() {
         startExpiringTimer()
-        val activity = Robolectric.buildActivity(RingingActivity::class.java).setup()
+        val activity = ringing.launch()
 
-        composeRule.onNodeWithText(str(R.string.ringing_any_key_dismiss)).performClick()
+        ringing.clickAnyKeyHint(str(R.string.ringing_any_key_dismiss))
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            machine.ringing.value == null
-        }
-        assertTrue(activity.get().isFinishing)
+        ringing.awaitRingingCleared(machine)
+        assertTrue(activity.isFinishing)
     }
 
     @Test
     fun `the ringing face follows the hint bar style setting`() {
         runBlocking { settings.setHintBarStyle(HintBarStyle.OFF) }
         ringAlarm()
+        ringing.launch()
 
-        Robolectric.buildActivity(RingingActivity::class.java).setup()
-
-        composeRule.onNodeWithText(str(R.string.ringing_timer_title)).assertExists()
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            ShadowLooper.idleMainLooper()
-            composeRule.onAllNodesWithText(str(R.string.ringing_action_snooze)).fetchSemanticsNodes().isEmpty() &&
-                composeRule.onAllNodesWithText(str(R.string.ringing_action_dismiss)).fetchSemanticsNodes().isEmpty()
-        }
+        ringing.assertHintBarStyleIsOff(
+            headline = str(R.string.ringing_timer_title),
+            snoozeHint = str(R.string.ringing_action_snooze),
+            dismissHint = str(R.string.ringing_action_dismiss),
+        )
     }
-
 }

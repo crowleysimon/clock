@@ -1,21 +1,7 @@
 package com.crowleysimon.clock.ui.screens.home
 
 import android.content.Context
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isSelected
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
 import androidx.test.core.app.ApplicationProvider
-import com.crowleysimon.clock.LocalClock
 import com.crowleysimon.clock.R
 import com.crowleysimon.clock.alarm.Repeat
 import com.crowleysimon.clock.data.AlarmEntity
@@ -25,10 +11,11 @@ import com.crowleysimon.clock.service.ClockStateMachine
 import com.crowleysimon.clock.testing.FakeAlarmDao
 import com.crowleysimon.clock.testing.FakeRinger
 import com.crowleysimon.clock.testing.MutableClock
+import com.crowleysimon.clock.testing.robots.ScreenTestHarness
+import com.crowleysimon.clock.testing.robots.commonscreens.HomeScreenRobot
 import com.crowleysimon.clock.testing.testSettingsStore
 import com.crowleysimon.clock.ui.nav.AppController
 import com.crowleysimon.clock.ui.nav.Navigator
-import com.crowleysimon.clock.ui.theme.ClockTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,7 +34,8 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class HomeScreenTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val harness = ScreenTestHarness()
+    private val home = HomeScreenRobot(harness)
 
     private val clock = MutableClock(nowMillis = 1_000)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -89,41 +77,23 @@ class HomeScreenTest {
                 updatedAt = 0L,
             ),
         )
-        composeRule.setContent {
-            CompositionLocalProvider(LocalClock provides clock) {
-                ClockTheme {
-                    HomeScreen(
-                        navigator = navigator,
-                        controller = controller,
-                        connection = connection,
-                    )
-                }
-            }
-        }
-        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.tab_timers)), timeoutMillis = 5_000)
-    }
-
-    private fun press(keys: List<Key>) {
-        keys.forEach { key ->
-            composeRule.onRoot().performKeyInput { pressKey(key) }
-            composeRule.waitForIdle()
-        }
-    }
-
-    private fun press(key: Key) = press(listOf(key))
-
-    private fun assertTabSelected(title: String) {
-        composeRule.onNode(hasText(title) and isSelected()).assertExists()
+        home.render(
+            clock = clock,
+            navigator = navigator,
+            controller = controller,
+            connection = connection,
+            timersTabTitle = str(R.string.tab_timers),
+        )
     }
 
     @Test
     fun `home opens on the Timers tab with the app title above the tab bar`() {
         setHome()
 
-        composeRule.onNodeWithText(str(R.string.app_name)).assertIsDisplayed()
-        assertTabSelected(str(R.string.tab_timers))
+        home.assertAppTitleIsDisplayed(str(R.string.app_name))
+        home.assertTabIsSelected(str(R.string.tab_timers))
         // The Timers tab is the one showing: its "New timer" row is on screen.
-        composeRule.onNodeWithText(str(R.string.timer_new_row)).assertIsDisplayed()
+        home.assertNewTimerRowIsDisplayed(str(R.string.timer_new_row))
     }
 
     @Test
@@ -131,51 +101,50 @@ class HomeScreenTest {
         setHome()
 
         // Exactly one tab carries the selected state; the other two do not.
-        assertTabSelected(str(R.string.tab_timers))
-        composeRule.onNodeWithText(str(R.string.tab_alarms)).assertIsNotSelected()
-        composeRule.onNodeWithText(str(R.string.tab_stopwatch)).assertIsNotSelected()
+        home.assertTabIsSelected(str(R.string.tab_timers))
+        home.assertTabIsNotSelected(str(R.string.tab_alarms))
+        home.assertTabIsNotSelected(str(R.string.tab_stopwatch))
     }
 
     @Test
     fun `Right cycles to Alarms then Stopwatch and wraps back to Timers`() {
         setHome()
 
-        press(Key.DirectionRight)
-        assertTabSelected(str(R.string.tab_alarms))
-        composeRule.onNodeWithText(str(R.string.tab_timers)).assertIsNotSelected()
+        home.selectNextTab()
+        home.assertTabIsSelected(str(R.string.tab_alarms))
+        home.assertTabIsNotSelected(str(R.string.tab_timers))
 
-        press(Key.DirectionRight)
-        assertTabSelected(str(R.string.tab_stopwatch))
+        home.selectNextTab()
+        home.assertTabIsSelected(str(R.string.tab_stopwatch))
 
-        press(Key.DirectionRight)
-        assertTabSelected(str(R.string.tab_timers))
+        home.selectNextTab()
+        home.assertTabIsSelected(str(R.string.tab_timers))
     }
 
     @Test
     fun `Left from the first tab wraps to the last`() {
         setHome()
 
-        press(Key.DirectionLeft)
+        home.selectPreviousTab()
 
-        assertTabSelected(str(R.string.tab_stopwatch))
-        composeRule.onNodeWithTag("stopwatch-elapsed").assertExists()
+        home.assertTabIsSelected(str(R.string.tab_stopwatch))
+        home.assertStopwatchElapsedExists()
     }
 
     @Test
     fun `each tab renders its own content`() {
         setHome()
 
-        composeRule.onNodeWithText(str(R.string.timer_new_row)).assertIsDisplayed()
+        home.assertNewTimerRowIsDisplayed(str(R.string.timer_new_row))
 
-        press(Key.DirectionRight)
-        composeRule.waitUntilAtLeastOneExists(hasText("07:30 Daily", substring = true), timeoutMillis = 5_000)
-        composeRule.onNodeWithText("07:30 Daily", substring = true).assertIsDisplayed()
+        home.selectNextTab()
+        home.assertAlarmRowIsDisplayed()
         // The timers tab's row is gone now that the alarms tab is showing.
-        composeRule.onNodeWithText(str(R.string.timer_new_row)).assertDoesNotExist()
+        home.assertNewTimerRowIsAbsent(str(R.string.timer_new_row))
 
-        press(Key.DirectionRight)
-        composeRule.waitUntilAtLeastOneExists(hasTestTag("stopwatch-elapsed"), timeoutMillis = 5_000)
-        composeRule.onNodeWithText("07:30 Daily", substring = true).assertDoesNotExist()
+        home.selectNextTab()
+        home.awaitStopwatch()
+        home.assertAlarmRowIsAbsent()
     }
 
     @Test
@@ -183,17 +152,13 @@ class HomeScreenTest {
         setHome()
 
         // Timers: Call and `*` are non-obvious; OK and ◀▶ Tabs are omitted.
-        composeRule.onNodeWithText(str(R.string.hint_new_timer)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.hint_settings)).assertIsDisplayed()
-        composeRule.onNodeWithText("OK").assertDoesNotExist()
-        composeRule.onNodeWithText("◀▶").assertDoesNotExist()
+        home.assertTimerHintsAreDisplayed(
+            newTimerHint = str(R.string.hint_new_timer),
+            settingsHint = str(R.string.hint_settings),
+        )
 
         // Stopwatch: `*` Settings stays; 1-3 are already printed as Keycaps on rows.
-        press(listOf(Key.DirectionRight, Key.DirectionRight))
-        composeRule.waitUntilAtLeastOneExists(hasTestTag("stopwatch-elapsed"), timeoutMillis = 5_000)
-        composeRule.onNodeWithText(str(R.string.hint_settings)).assertIsDisplayed()
-        composeRule.onNodeWithText("1-3").assertDoesNotExist()
-        composeRule.onNodeWithText("OK").assertDoesNotExist()
-        composeRule.onNodeWithText("◀▶").assertDoesNotExist()
+        home.selectStopwatchFromTimers()
+        home.assertStopwatchHintsAreDisplayed(str(R.string.hint_settings))
     }
 }

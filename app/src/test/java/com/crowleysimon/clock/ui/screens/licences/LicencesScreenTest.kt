@@ -1,24 +1,7 @@
 package com.crowleysimon.clock.ui.screens.licences
 
-import android.content.Context
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
-import androidx.test.core.app.ApplicationProvider
-import com.crowleysimon.clock.R
-import com.crowleysimon.clock.data.LicenseEntry
-import com.crowleysimon.clock.data.Licenses
-import com.crowleysimon.clock.ui.nav.Navigator
-import com.crowleysimon.clock.ui.nav.Screen
-import com.crowleysimon.clock.ui.theme.ClockTheme
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import com.crowleysimon.clock.testing.robots.ScreenTestHarness
+import com.crowleysimon.clock.testing.robots.settings.LicencesScreenRobot
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,98 +16,64 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class LicencesScreenTest {
     @get:Rule
-    val composeRule = createComposeRule()
-
-    private val navigator = Navigator()
-
-    private fun context(): Context = ApplicationProvider.getApplicationContext()
-
-    private fun str(id: Int): String = context().getString(id)
-
-    private fun name(entry: LicenseEntry): String {
-        val resource: Any = entry.name
-        assertTrue("${entry.groupPrefix} must use a string resource", resource is Int)
-        val id = resource as Int
-        assertEquals("string", context().resources.getResourceTypeName(id))
-        return str(id)
-    }
-
-    private fun setScreen() {
-        composeRule.setContent {
-            ClockTheme {
-                LicencesScreen()
-            }
-        }
-        composeRule.waitForIdle()
-    }
-
-    private fun press(keys: List<Key>) {
-        keys.forEach { key ->
-            composeRule.onRoot().performKeyInput { pressKey(key) }
-            composeRule.waitForIdle()
-        }
-    }
+    val harness = ScreenTestHarness()
+    private val robot = LicencesScreenRobot(harness)
 
     @Test
     fun allLicenceNamesAreRenderedFromStringResources() {
-        val names = Licenses.entries.map { name(it) }
-        setScreen()
+        val names = robot.allLicenceNames()
+        robot.show()
 
         names.forEach { name ->
-            composeRule.onNodeWithText(name, substring = true).assertIsDisplayed()
-            press(listOf(Key.DirectionDown))
+            robot.assertTextDisplayed(name, substring = true)
+            robot.focusNextRow()
         }
     }
 
     @Test
     fun `the title and the first licence entries are on screen`() {
-        setScreen()
+        robot.show()
 
-        composeRule.onNodeWithText(str(R.string.licences_title)).assertIsDisplayed()
+        robot.assertTitleDisplayed()
         // Each row shows the dependency and its licence: the whole point of
         // the screen is that a user can check what the app is built on. The
         // licence text repeats across rows, so match the row's own name and
         // read the licence off that same row.
-        Licenses.entries.take(3).forEach { entry ->
-            composeRule.onNode(
-                hasText(name(entry), substring = true) and hasText(entry.licence),
-            ).assertIsDisplayed()
-        }
-        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
+        robot.assertFirstLicenceRowsDisplayed()
+        robot.assertNoHintDock()
     }
 
     @Test
     fun `the whole list is reachable with Down`() {
-        setScreen()
+        robot.show()
 
         // The list is a scrolling DpadList: the last entry must come into view.
-        press(List(Licenses.entries.size + 4) { Key.DirectionDown })
+        robot.scrollPastEnd()
 
-        composeRule.onNodeWithText(name(Licenses.entries.last()), substring = true).assertIsDisplayed()
+        robot.assertTextDisplayed(robot.lastLicenceName(), substring = true)
     }
 
     @Test
     fun upAtTheTopWrapsToTheLastEntry() {
-        setScreen()
+        robot.show()
 
-        press(listOf(Key.DirectionUp))
+        robot.focusPreviousRow()
 
         // DpadList wraps at the top like every other list on the device: one
         // Up from the first row lands on the last and scrolls it into view.
-        composeRule.onNodeWithText(name(Licenses.entries.last()), substring = true).assertIsDisplayed()
+        robot.assertTextDisplayed(robot.lastLicenceName(), substring = true)
     }
 
     @Test
     fun `OK is a no-op because the list is read-only`() {
-        navigator.push(Screen.Licences)
-        setScreen()
+        robot.showAtLicences()
 
-        press(listOf(Key.DirectionCenter))
+        robot.confirmFocusedRow()
 
         // Nothing is wired to onConfirm, so OK must neither navigate away nor
         // open any dialog over the licences.
-        composeRule.runOnIdle { assertEquals(Screen.Licences, navigator.current) }
-        composeRule.onNodeWithText(str(R.string.licences_title)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.common_cancel)).assertDoesNotExist()
+        robot.assertStillAtLicences()
+        robot.assertTitleDisplayed()
+        robot.assertNoCancelDialog()
     }
 }

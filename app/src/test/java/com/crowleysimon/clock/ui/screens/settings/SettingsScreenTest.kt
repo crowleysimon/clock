@@ -1,38 +1,12 @@
 package com.crowleysimon.clock.ui.screens.settings
 
-import android.content.Context
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
-import androidx.test.core.app.ApplicationProvider
-import com.crowleysimon.clock.LocalClock
 import com.crowleysimon.clock.R
-import com.crowleysimon.clock.data.AlarmRepository
-import com.crowleysimon.clock.service.ClockConnection
-import com.crowleysimon.clock.service.ClockStateMachine
 import com.crowleysimon.clock.settings.HintBarStyle
 import com.crowleysimon.clock.settings.ThemeMode
-import com.crowleysimon.clock.testing.FakeAlarmDao
-import com.crowleysimon.clock.testing.FakeRinger
-import com.crowleysimon.clock.testing.MutableClock
-import com.crowleysimon.clock.testing.testSettingsStore
-import com.crowleysimon.clock.ui.nav.Navigator
+import com.crowleysimon.clock.testing.robots.ScreenTestHarness
+import com.crowleysimon.clock.testing.robots.settings.SettingsScreenRobot
 import com.crowleysimon.clock.ui.nav.Screen
-import com.crowleysimon.clock.ui.theme.ClockTheme
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -46,276 +20,230 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class SettingsScreenTest {
     @get:Rule
-    val composeRule = createComposeRule()
-
-    private val clock = MutableClock(nowMillis = 1_000)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val machine = ClockStateMachine(
-        scope = scope,
-        clock = clock,
-        ringer = FakeRinger(),
-        tickIntervalMs = 10,
-        alarmRepository = FakeAlarmDao().let { dao -> AlarmRepository(dao, clock) },
-        settings = testSettingsStore(context(), scope),
-    )
-    private val connection = ClockConnection(
-        context = context(),
-        machine = machine,
-        launchService = { /* no service in UI tests */ },
-    )
-    private val navigator = Navigator()
+    val harness = ScreenTestHarness()
+    private val robot = SettingsScreenRobot(harness)
 
     @After
     fun tearDown() {
-        scope.cancel()
+        robot.close()
     }
-
-    private fun context(): Context = ApplicationProvider.getApplicationContext()
-
-    private fun str(id: Int): String = context().getString(id)
-
-    private fun setSettingsScreen() {
-        navigator.push(Screen.Settings)
-        composeRule.setContent {
-            CompositionLocalProvider(LocalClock provides clock) {
-                ClockTheme {
-                    SettingsScreen(connection = connection, navigator = navigator)
-                }
-            }
-        }
-        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.settings_title)), timeoutMillis = 5_000)
-    }
-
-    private fun press(keys: List<Key>) {
-        keys.forEach { key ->
-            composeRule.onRoot().performKeyInput { pressKey(key) }
-            composeRule.waitForIdle()
-        }
-    }
-
-    private fun press(key: Key) = press(listOf(key))
 
     @Test
     fun `every row is numbered and shows its live value`() {
-        setSettingsScreen()
+        robot.show()
 
-        composeRule.onNodeWithText(str(R.string.settings_title)).assertIsDisplayed()
+        robot.assertTextDisplayed(robot.string(R.string.settings_title))
         // Numbered 1..7 in display order — the digit shortcuts a user sees.
-        composeRule.onNodeWithText("1 Theme: Auto", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("2 Snooze length: 5 minutes", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("3 Exact alarms: ", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("4 Notifications: ", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("5 Alarm full-screen: ", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("6 Hint bar: Default", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("7 ${str(R.string.settings_licences)}").assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.hint_adjust)).assertIsDisplayed()
+        robot.assertTextDisplayed("1 Theme: Auto", substring = true)
+        robot.assertTextDisplayed("2 Snooze length: 5 minutes", substring = true)
+        robot.assertTextDisplayed("3 Exact alarms: ", substring = true)
+        robot.assertTextDisplayed("4 Notifications: ", substring = true)
+        robot.assertTextDisplayed("5 Alarm full-screen: ", substring = true)
+        robot.assertTextDisplayed("6 Hint bar: Default", substring = true)
+        robot.assertTextDisplayed("7 ${robot.string(R.string.settings_licences)}")
+        robot.assertTextDisplayed(robot.string(R.string.hint_adjust))
     }
 
     @Test
     fun theAdjustHintFollowsTheFocusedRowAndHidesDockOnActionRows() {
-        setSettingsScreen()
+        robot.show()
 
         // Row 1 (theme) adjusts with Left/Right.
-        composeRule.onNodeWithText(str(R.string.hint_adjust)).assertIsDisplayed()
-        composeRule.onNodeWithText("OK").assertDoesNotExist()
-        composeRule.onNodeWithText("Back").assertDoesNotExist()
+        robot.assertTextDisplayed(robot.string(R.string.hint_adjust))
+        robot.assertTextAbsent("OK")
+        robot.assertTextAbsent("Back")
 
-        press(List(6) { Key.DirectionDown }) // row 7: Licences, an action row
-        composeRule.onNodeWithText(str(R.string.hint_adjust)).assertDoesNotExist()
-        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
+        robot.focusNextRows(6) // row 7: Licences, an action row
+        robot.assertTextAbsent(robot.string(R.string.hint_adjust))
+        robot.assertTagAbsent("hint-bar")
 
-        press(Key.DirectionUp) // row 6: Hint bar adjusts
-        composeRule.onNodeWithText(str(R.string.hint_adjust)).assertIsDisplayed()
+        robot.focusPreviousRows() // row 6: Hint bar adjusts
+        robot.assertTextDisplayed(robot.string(R.string.hint_adjust))
 
-        press(Key.DirectionUp) // row 5: Alarm full-screen, action-only
-        composeRule.onNodeWithText(str(R.string.hint_adjust)).assertDoesNotExist()
-        composeRule.onNodeWithTag("hint-bar").assertDoesNotExist()
+        robot.focusPreviousRows() // row 5: Alarm full-screen, action-only
+        robot.assertTextAbsent(robot.string(R.string.hint_adjust))
+        robot.assertTagAbsent("hint-bar")
 
-        press(List(4) { Key.DirectionUp }) // back to row 1
-        composeRule.onNodeWithText(str(R.string.hint_adjust)).assertIsDisplayed()
+        robot.focusPreviousRows(4) // back to row 1
+        robot.assertTextDisplayed(robot.string(R.string.hint_adjust))
     }
 
     @Test
     fun `Right on the snooze row steps the length up and wraps after the top`() {
-        setSettingsScreen()
+        robot.show()
 
-        press(Key.DirectionDown) // row 2: snooze length
-        press(Key.DirectionRight) // 5 → 10
-        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 10 minutes", substring = true), timeoutMillis = 5_000)
-        assertEquals(10L, machine.snoozeMinutes.value)
+        robot.focusNextRows() // row 2: snooze length
+        robot.adjustRight() // 5 → 10
+        robot.awaitRow("2 Snooze length: 10 minutes")
+        robot.assertSnoozeMinutes(10L)
 
-        press(listOf(Key.DirectionRight, Key.DirectionRight)) // 10 → 15 → wrap 5
-        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 5 minutes", substring = true), timeoutMillis = 5_000)
-        assertEquals(5L, machine.snoozeMinutes.value)
+        robot.adjustRight(2) // 10 → 15 → wrap 5
+        robot.awaitRow("2 Snooze length: 5 minutes")
+        robot.assertSnoozeMinutes(5L)
     }
 
     @Test
     fun `Left on the snooze row steps the length down and wraps at the shortest`() {
-        setSettingsScreen()
+        robot.show()
 
-        press(Key.DirectionDown) // row 2: snooze length
-        press(Key.DirectionLeft) // 5 → 15 (wrap backwards through the cycle)
+        robot.focusNextRows() // row 2: snooze length
+        robot.adjustLeft() // 5 → 15 (wrap backwards through the cycle)
 
-        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 15 minutes", substring = true), timeoutMillis = 5_000)
-        assertEquals(15L, machine.snoozeMinutes.value)
+        robot.awaitRow("2 Snooze length: 15 minutes")
+        robot.assertSnoozeMinutes(15L)
 
-        press(Key.DirectionLeft) // 15 → 10
-        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 10 minutes", substring = true), timeoutMillis = 5_000)
-        assertEquals(10L, machine.snoozeMinutes.value)
+        robot.adjustLeft() // 15 → 10
+        robot.awaitRow("2 Snooze length: 10 minutes")
+        robot.assertSnoozeMinutes(10L)
     }
 
     @Test
     fun `Right on the hint-bar row cycles its style through all three`() {
-        setSettingsScreen()
+        robot.show()
 
-        press(List(5) { Key.DirectionDown }) // focus the hint-bar row
-        press(Key.DirectionRight)
+        robot.focusNextRows(5) // focus the hint-bar row
+        robot.adjustRight()
 
-        composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Compact", substring = true), timeoutMillis = 5_000)
-        assertEquals(HintBarStyle.COMPACT, machine.hintBarStyle.value)
+        robot.awaitRow("6 Hint bar: Compact")
+        robot.assertHintBarStyle(HintBarStyle.COMPACT)
 
-        press(Key.DirectionRight)
-        composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Off", substring = true), timeoutMillis = 5_000)
-        assertEquals(HintBarStyle.OFF, machine.hintBarStyle.value)
+        robot.adjustRight()
+        robot.awaitRow("6 Hint bar: Off")
+        robot.assertHintBarStyle(HintBarStyle.OFF)
 
-        press(Key.DirectionRight) // wraps back to the default
-        composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Default", substring = true), timeoutMillis = 5_000)
-        assertEquals(HintBarStyle.DEFAULT, machine.hintBarStyle.value)
+        robot.adjustRight() // wraps back to the default
+        robot.awaitRow("6 Hint bar: Default")
+        robot.assertHintBarStyle(HintBarStyle.DEFAULT)
     }
 
     @Test
     fun `Right on the theme row cycles auto light dark and wraps`() {
-        setSettingsScreen()
+        robot.show()
 
-        composeRule.onNodeWithText("1 Theme: Auto", substring = true).assertIsDisplayed()
-        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
+        robot.assertTextDisplayed("1 Theme: Auto", substring = true)
+        robot.assertThemeMode(ThemeMode.SYSTEM)
 
-        press(Key.DirectionRight)
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Light", substring = true), timeoutMillis = 5_000)
-        assertEquals(ThemeMode.LIGHT, machine.themeMode.value)
+        robot.adjustRight()
+        robot.awaitRow("1 Theme: Light")
+        robot.assertThemeMode(ThemeMode.LIGHT)
 
-        press(Key.DirectionRight)
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Dark", substring = true), timeoutMillis = 5_000)
-        assertEquals(ThemeMode.DARK, machine.themeMode.value)
+        robot.adjustRight()
+        robot.awaitRow("1 Theme: Dark")
+        robot.assertThemeMode(ThemeMode.DARK)
 
-        press(Key.DirectionRight) // wraps back to auto
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Auto", substring = true), timeoutMillis = 5_000)
-        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
+        robot.adjustRight() // wraps back to auto
+        robot.awaitRow("1 Theme: Auto")
+        robot.assertThemeMode(ThemeMode.SYSTEM)
     }
 
     @Test
     fun `Right on a row with no adjust does nothing`() {
-        setSettingsScreen()
+        robot.show()
 
-        press(Key.DirectionDown) // row 2: snooze, adjustable
-        press(listOf(Key.DirectionRight)) // snooze: 5 → 10
-        press(Key.DirectionDown) // → exact alarms, action-only
-        press(listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionRight))
+        robot.focusNextRows() // row 2: snooze, adjustable
+        robot.adjustRight() // snooze: 5 → 10
+        robot.focusNextRows() // → exact alarms, action-only
+        robot.adjustRight(3)
 
         // The exact-alarm row has no adjust, so its value must not move…
-        composeRule.onNodeWithText("3 Exact alarms: ", substring = true).assertIsDisplayed()
+        robot.assertTextDisplayed("3 Exact alarms: ", substring = true)
         // …and Right must not have leaked onto the next rows either.
-        assertEquals(10L, machine.snoozeMinutes.value)
-        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
-        assertEquals(HintBarStyle.DEFAULT, machine.hintBarStyle.value)
+        robot.assertSnoozeMinutes(10L)
+        robot.assertThemeMode(ThemeMode.SYSTEM)
+        robot.assertHintBarStyle(HintBarStyle.DEFAULT)
     }
 
     @Test
     fun `OK on the licences row pushes the licences screen`() {
-        setSettingsScreen()
+        robot.show()
 
-        press(List(6) { Key.DirectionDown }) // focus the licences row
-        press(Key.DirectionCenter)
+        robot.focusNextRows(6) // focus the licences row
+        robot.confirmFocusedRow()
 
-        composeRule.runOnIdle { assertEquals(Screen.Licences, navigator.current) }
+        robot.assertCurrentScreen(Screen.Licences)
     }
 
     @Test
     fun `overriding appearance shows Follow family row and activating it clears overrides`() {
-        setSettingsScreen()
+        robot.show()
 
-        composeRule.onNodeWithText(str(R.string.settings_follow_family), substring = true)
-            .assertDoesNotExist()
+        robot.assertFollowFamilyAbsent()
 
         // Override theme (Auto -> Light)
-        press(Key.DirectionRight)
-        composeRule.waitUntil(timeoutMillis = 5_000) { machine.hasAppearanceOverride.value }
+        robot.adjustRight()
+        robot.awaitAppearanceOverride()
 
         // Move to row 8 (Follow family), confirm it appears, and press OK
-        press(List(7) { Key.DirectionDown })
-        composeRule.waitUntilAtLeastOneExists(
-            hasText("8 ${str(R.string.settings_follow_family)}"),
-            timeoutMillis = 5_000,
-        )
-        press(Key.DirectionCenter)
+        robot.focusNextRows(7)
+        robot.awaitFollowFamilyRow()
+        robot.confirmFocusedRow()
 
-        composeRule.waitUntil(timeoutMillis = 5_000) { !machine.hasAppearanceOverride.value }
-        composeRule.onNodeWithText(str(R.string.settings_follow_family), substring = true)
-            .assertDoesNotExist()
-        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
+        robot.awaitAppearanceOverrideCleared()
+        robot.assertFollowFamilyAbsent()
+        robot.assertThemeMode(ThemeMode.SYSTEM)
     }
 
     @Test
     fun `OK on the theme row cycles auto light dark and wraps`() {
-        setSettingsScreen()
+        robot.show()
 
-        composeRule.onNodeWithText("1 Theme: Auto", substring = true).assertIsDisplayed()
-        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
+        robot.assertTextDisplayed("1 Theme: Auto", substring = true)
+        robot.assertThemeMode(ThemeMode.SYSTEM)
 
-        press(Key.DirectionCenter)
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Light", substring = true), timeoutMillis = 5_000)
-        assertEquals(ThemeMode.LIGHT, machine.themeMode.value)
+        robot.confirmFocusedRow()
+        robot.awaitRow("1 Theme: Light")
+        robot.assertThemeMode(ThemeMode.LIGHT)
 
-        press(Key.DirectionCenter)
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Dark", substring = true), timeoutMillis = 5_000)
-        assertEquals(ThemeMode.DARK, machine.themeMode.value)
+        robot.confirmFocusedRow()
+        robot.awaitRow("1 Theme: Dark")
+        robot.assertThemeMode(ThemeMode.DARK)
 
-        press(Key.DirectionCenter)
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Auto", substring = true), timeoutMillis = 5_000)
-        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
+        robot.confirmFocusedRow()
+        robot.awaitRow("1 Theme: Auto")
+        robot.assertThemeMode(ThemeMode.SYSTEM)
     }
 
     @Test
     fun `digit shortcuts select adjustable rows without adjusting them`() {
-        setSettingsScreen()
+        robot.show()
 
         // A digit only moves selection; a following Right adjusts exactly once.
-        press(Key.One)
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Auto", substring = true), timeoutMillis = 5_000)
-        assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
-        press(Key.DirectionRight)
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Light", substring = true), timeoutMillis = 5_000)
-        assertEquals(ThemeMode.LIGHT, machine.themeMode.value)
+        robot.selectThemeWithDigit()
+        robot.awaitRow("1 Theme: Auto")
+        robot.assertThemeMode(ThemeMode.SYSTEM)
+        robot.adjustRight()
+        robot.awaitRow("1 Theme: Light")
+        robot.assertThemeMode(ThemeMode.LIGHT)
 
-        press(Key.Two)
-        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 5 minutes", substring = true), timeoutMillis = 5_000)
-        assertEquals(5L, machine.snoozeMinutes.value)
-        press(Key.DirectionRight)
-        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 10 minutes", substring = true), timeoutMillis = 5_000)
-        assertEquals(10L, machine.snoozeMinutes.value)
+        robot.selectSnoozeWithDigit()
+        robot.awaitRow("2 Snooze length: 5 minutes")
+        robot.assertSnoozeMinutes(5L)
+        robot.adjustRight()
+        robot.awaitRow("2 Snooze length: 10 minutes")
+        robot.assertSnoozeMinutes(10L)
 
-        press(Key.Six)
-        composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Default", substring = true), timeoutMillis = 5_000)
-        assertEquals(HintBarStyle.DEFAULT, machine.hintBarStyle.value)
-        press(Key.DirectionRight)
-        composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Compact", substring = true), timeoutMillis = 5_000)
-        assertEquals(HintBarStyle.COMPACT, machine.hintBarStyle.value)
+        robot.selectHintStyleWithDigit()
+        robot.awaitRow("6 Hint bar: Default")
+        robot.assertHintBarStyle(HintBarStyle.DEFAULT)
+        robot.adjustRight()
+        robot.awaitRow("6 Hint bar: Compact")
+        robot.assertHintBarStyle(HintBarStyle.COMPACT)
     }
 
     @Test
     fun `tapping adjustable rows cycles their values`() {
-        setSettingsScreen()
+        robot.show()
 
-        composeRule.onNodeWithText("1 Theme: Auto", substring = true).performClick()
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Theme: Light", substring = true), timeoutMillis = 5_000)
-        assertEquals(ThemeMode.LIGHT, machine.themeMode.value)
+        robot.tapRow("1 Theme: Auto")
+        robot.awaitRow("1 Theme: Light")
+        robot.assertThemeMode(ThemeMode.LIGHT)
 
-        composeRule.onNodeWithText("2 Snooze length: 5 minutes", substring = true).performClick()
-        composeRule.waitUntilAtLeastOneExists(hasText("2 Snooze length: 10 minutes", substring = true), timeoutMillis = 5_000)
-        assertEquals(10L, machine.snoozeMinutes.value)
+        robot.tapRow("2 Snooze length: 5 minutes")
+        robot.awaitRow("2 Snooze length: 10 minutes")
+        robot.assertSnoozeMinutes(10L)
 
-        composeRule.onNodeWithText("6 Hint bar: Default", substring = true).performClick()
-        composeRule.waitUntilAtLeastOneExists(hasText("6 Hint bar: Compact", substring = true), timeoutMillis = 5_000)
-        assertEquals(HintBarStyle.COMPACT, machine.hintBarStyle.value)
+        robot.tapRow("6 Hint bar: Default")
+        robot.awaitRow("6 Hint bar: Compact")
+        robot.assertHintBarStyle(HintBarStyle.COMPACT)
     }
 }
