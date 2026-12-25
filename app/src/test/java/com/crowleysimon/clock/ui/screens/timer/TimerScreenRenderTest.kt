@@ -8,19 +8,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDialog
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.LocalClock
 import com.crowleysimon.clock.R
@@ -28,6 +15,7 @@ import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.clock.service.ClockStateMachine
 import com.crowleysimon.clock.testing.FakeRinger
 import com.crowleysimon.clock.testing.MutableClock
+import com.crowleysimon.clock.testing.robots.timerscreens.TimerScreenRobot
 import com.crowleysimon.clock.ui.nav.Navigator
 import com.crowleysimon.clock.ui.nav.Screen
 import com.crowleysimon.clock.ui.theme.ClockTheme
@@ -52,7 +40,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class TimerScreenRenderTest {
     @get:Rule
-    val composeRule = createComposeRule()
+    val composeRule = TimerScreenRobot()
 
     private val clock = MutableClock(nowMillis = 1_000)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -86,15 +74,10 @@ class TimerScreenRenderTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.timer_new_row)), timeoutMillis = 5_000)
+        composeRule.awaitAnyText(str(R.string.timer_new_row))
     }
 
-    private fun press(keys: List<Key>) {
-        keys.forEach { key ->
-            composeRule.onRoot().performKeyInput { pressKey(key) }
-            composeRule.waitForIdle()
-        }
-    }
+    private fun press(keys: List<Key>) = composeRule.press(keys)
 
     private fun press(key: Key) = press(listOf(key))
 
@@ -102,12 +85,12 @@ class TimerScreenRenderTest {
     fun `an empty tab shows only the new-timer row and its hints`() {
         setTimersScreen()
 
-        composeRule.onNodeWithTag("timers-tab").assertExists()
-        composeRule.onNodeWithText(str(R.string.timer_new_row)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.hint_new_timer)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.hint_settings)).assertIsDisplayed()
-        composeRule.onNodeWithText("OK").assertDoesNotExist()
-        composeRule.onNodeWithText("◀▶").assertDoesNotExist()
+        composeRule.assertTagExists("timers-tab")
+        composeRule.assertTextDisplayed(str(R.string.timer_new_row))
+        composeRule.assertTextDisplayed(str(R.string.hint_new_timer))
+        composeRule.assertTextDisplayed(str(R.string.hint_settings))
+        composeRule.assertTextAbsent("OK")
+        composeRule.assertTextAbsent("◀▶")
         assertTrue(machine.timers.value.isEmpty())
     }
 
@@ -116,12 +99,12 @@ class TimerScreenRenderTest {
         machine.startTimer(90_000) // 1:30 from now (1_000)
         setTimersScreen()
 
-        composeRule.onNodeWithText("1 Timer · 1:30").assertIsDisplayed()
+        composeRule.assertTextDisplayed("1 Timer · 1:30")
         composeRule.runOnIdle { clock.nowMillis = 31_000 } // 30s elapsed
 
-        composeRule.waitUntilAtLeastOneExists(hasText("1 Timer · 1:00"), timeoutMillis = 5_000)
-        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
-        composeRule.onNodeWithText("1 Timer · 1:30").assertDoesNotExist()
+        composeRule.awaitAnyText("1 Timer · 1:00")
+        composeRule.assertTextDisplayed("1 Timer · 1:00")
+        composeRule.assertTextAbsent("1 Timer · 1:30")
     }
 
     @Test
@@ -130,8 +113,8 @@ class TimerScreenRenderTest {
         machine.startTimer(30_000)
         setTimersScreen()
 
-        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
-        composeRule.onNodeWithText("2 Timer · 0:30").assertIsDisplayed()
+        composeRule.assertTextDisplayed("1 Timer · 1:00")
+        composeRule.assertTextDisplayed("2 Timer · 0:30")
         assertEquals(2, machine.timers.value.size)
     }
 
@@ -151,12 +134,12 @@ class TimerScreenRenderTest {
 
         press(listOf(Key.DirectionDown, Key.DirectionCenter))
 
-        composeRule.onNodeWithText(str(R.string.timer_cancel_title)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.timer_cancel_message)).assertIsDisplayed()
-        composeRule.onNodeWithText(str(R.string.timer_cancel_confirm)).performClick()
+        composeRule.assertTextDisplayed(str(R.string.timer_cancel_title))
+        composeRule.assertTextDisplayed(str(R.string.timer_cancel_message))
+        composeRule.clickText(str(R.string.timer_cancel_confirm))
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("1 Timer · 1:00").assertDoesNotExist()
+        composeRule.assertTextAbsent("1 Timer · 1:00")
         assertTrue(machine.timers.value.isEmpty())
     }
 
@@ -166,12 +149,10 @@ class TimerScreenRenderTest {
         setTimersScreen()
 
         press(listOf(Key.DirectionDown, Key.DirectionCenter))
-        composeRule.onNode(
-            hasText(str(R.string.common_cancel)) and hasAnyAncestor(isDialog()),
-        ).performClick()
+        composeRule.dismissCancelDialog(str(R.string.common_cancel))
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
+        composeRule.assertTextDisplayed("1 Timer · 1:00")
         assertEquals(1, machine.timers.value.size)
     }
 
@@ -201,11 +182,8 @@ class TimerScreenRenderTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.timer_new_row)), timeoutMillis = 5_000)
+        composeRule.awaitAnyText(str(R.string.timer_new_row))
 
-        composeRule.onNodeWithTag("bar").assertIsDisplayed()
-        val gap = composeRule.onRoot().getBoundsInRoot().bottom -
-            composeRule.onNodeWithTag("bar").getBoundsInRoot().bottom
-        assertTrue("the bar must pin to the root bottom (gap=$gap)", gap < 8.dp)
+        composeRule.assertFollowingBarPinnedToBottom()
     }
 }

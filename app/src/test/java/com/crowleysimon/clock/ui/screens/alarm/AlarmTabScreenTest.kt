@@ -1,50 +1,11 @@
 package com.crowleysimon.clock.ui.screens.alarm
 
-import android.content.Context
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.Text
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getBoundsInRoot
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
-import androidx.compose.ui.test.performKeyInput
-import androidx.compose.ui.test.pressKey
-import androidx.compose.ui.unit.dp
-import androidx.test.core.app.ApplicationProvider
-import com.crowleysimon.clock.LocalClock
 import com.crowleysimon.clock.R
-import com.crowleysimon.clock.alarm.Repeat
-import com.crowleysimon.clock.data.AlarmEntity
-import com.crowleysimon.clock.data.AlarmRepository
-import com.crowleysimon.clock.service.ClockConnection
-import com.crowleysimon.clock.service.ClockStateMachine
-import com.crowleysimon.clock.testing.FakeAlarmDao
-import com.crowleysimon.clock.testing.FakeRinger
-import com.crowleysimon.clock.testing.MutableClock
-import com.crowleysimon.clock.testing.testSettingsStore
-import com.crowleysimon.clock.ui.nav.AppController
-import com.crowleysimon.clock.ui.nav.HardwareKey
-import com.crowleysimon.clock.ui.nav.Navigator
+import com.crowleysimon.clock.testing.robots.ScreenTestHarness
+import com.crowleysimon.clock.testing.robots.alarmscreens.AlarmTabScreenRobot
 import com.crowleysimon.clock.ui.nav.Screen
-import com.crowleysimon.clock.ui.theme.ClockTheme
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import java.time.ZoneOffset
-import java.time.ZonedDateTime
-import kotlinx.coroutines.cancel
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,314 +20,192 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class AlarmTabScreenTest {
     @get:Rule
-    val composeRule = createComposeRule()
-
-    private val clock = MutableClock(nowMillis = 1_000)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val dao = FakeAlarmDao()
-    private val machine = ClockStateMachine(
-        scope = scope,
-        clock = clock,
-        ringer = FakeRinger(),
-        tickIntervalMs = 10,
-        alarmRepository = AlarmRepository(dao, clock),
-        settings = testSettingsStore(context(), scope),
-    )
-    private val connection = ClockConnection(
-        context = context(),
-        machine = machine,
-        launchService = { /* no service in UI tests */ },
-    )
-    private val navigator = Navigator()
-    private val controller = AppController(navigator)
+    val harness = ScreenTestHarness()
+    private val robot = AlarmTabScreenRobot(harness)
 
     @After
     fun tearDown() {
-        scope.cancel()
-    }
-
-    private fun context(): Context = ApplicationProvider.getApplicationContext()
-
-    private fun str(id: Int): String = context().getString(id)
-
-    private fun setTabScreen() {
-        composeRule.setContent {
-            CompositionLocalProvider(LocalClock provides clock) {
-                ClockTheme {
-                    AlarmTabScreen(
-                        connection = connection,
-                        navigator = navigator,
-                        controller = controller,
-                    )
-                }
-            }
-        }
-        composeRule.waitForIdle()
-    }
-
-    private fun press(keys: List<Key>) {
-        keys.forEach { key ->
-            composeRule.onRoot().performKeyInput { pressKey(key) }
-            composeRule.waitForIdle()
-        }
-    }
-
-    private fun press(key: Key) = press(listOf(key))
-
-    private fun assertHint(key: String, label: String) {
-        val keyNode = composeRule.onNodeWithText(key, useUnmergedTree = true).assertIsDisplayed()
-        val labelNode = composeRule.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
-        val keyBounds = keyNode.getBoundsInRoot()
-        val labelBounds = labelNode.getBoundsInRoot()
-        assertTrue(
-            "'$key' and '$label' must share a hint row",
-            labelBounds.top < keyBounds.bottom && keyBounds.top < labelBounds.bottom,
-        )
-        assertTrue("'$label' must sit next to '$key'", labelBounds.left > keyBounds.left)
-    }
-
-    private fun seed() {
-        dao.rows.value = listOf(
-            AlarmEntity(
-                id = "morning",
-                hour = 7,
-                minute = 30,
-                repeat = Repeat.DAILY.name,
-                enabled = true,
-                createdAt = 0L,
-                updatedAt = 0L,
-            ),
-            AlarmEntity(
-                id = "night",
-                hour = 22,
-                minute = 15,
-                repeat = Repeat.ONCE.name,
-                enabled = false,
-                createdAt = 0L,
-                updatedAt = 0L,
-            ),
-        )
+        robot.close()
     }
 
     @Test
     fun `rows are numbered and only enabled ones carry the tick`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        composeRule.onNodeWithTag("alarms-tab").assertExists()
+        robot.assertTagExists("alarms-tab")
         // The enabled mark is what tells the user the alarm will actually ring.
-        composeRule.onNodeWithText("1 07:30 Daily ✓").assertIsDisplayed()
-        composeRule.onNodeWithText("2 22:15 Today · Once").assertIsDisplayed()
-        composeRule.onNodeWithText("2 22:15 Today · Once ✓").assertDoesNotExist()
+        robot.assertTextDisplayed("1 07:30 Daily ✓")
+        robot.assertTextDisplayed("2 22:15 Today · Once")
+        robot.assertTextAbsent("2 22:15 Today · Once ✓")
     }
 
     @Test
     fun oneShotRowsShowTodayAndTomorrow() {
-        clock.nowMillis = ZonedDateTime.of(2026, 10, 17, 8, 40, 0, 0, ZoneOffset.UTC)
-            .toInstant()
-            .toEpochMilli()
-        dao.rows.value = listOf(
-            AlarmEntity(
-                id = "daily",
-                hour = 7,
-                minute = 0,
-                repeat = Repeat.DAILY.name,
-                enabled = true,
-                createdAt = 0L,
-                updatedAt = 0L,
-            ),
-            AlarmEntity(
-                id = "missed",
-                hour = 7,
-                minute = 0,
-                repeat = Repeat.ONCE.name,
-                enabled = true,
-                createdAt = 0L,
-                updatedAt = 0L,
-            ),
-            AlarmEntity(
-                id = "soon",
-                hour = 8,
-                minute = 45,
-                repeat = Repeat.ONCE.name,
-                enabled = true,
-                createdAt = 0L,
-                updatedAt = 0L,
-            ),
-        )
-        setTabScreen()
+        robot.seedOneShotDays()
+        robot.show()
 
         // The day belongs only to one-shot rows: Daily keeps its familiar
         // time-and-repeat face, while the two Once rows say which day their
         // tick refers to.
-        composeRule.onNodeWithText("1 07:00 Daily ✓").assertIsDisplayed()
-        composeRule.onNodeWithText("2 07:00 Tomorrow · Once ✓").assertIsDisplayed()
-        composeRule.onNodeWithText("3 08:45 Today · Once ✓").assertIsDisplayed()
+        robot.assertTextDisplayed("1 07:00 Daily ✓")
+        robot.assertTextDisplayed("2 07:00 Tomorrow · Once ✓")
+        robot.assertTextDisplayed("3 08:45 Today · Once ✓")
     }
 
     @Test
     fun `an empty tab leads with the New alarm row and shows only non-obvious hints`() {
-        setTabScreen()
+        robot.show()
 
         // The Timers tab's affordance, mirrored: the add row is the list.
-        composeRule.onNodeWithText(str(R.string.alarm_new_row)).assertIsDisplayed()
-        composeRule.onNodeWithText("OK").assertDoesNotExist()
-        composeRule.onNodeWithText("◀▶").assertDoesNotExist()
+        robot.assertTextDisplayed(robot.string(R.string.alarm_new_row))
+        robot.assertTextAbsent("OK")
+        robot.assertTextAbsent("◀▶")
         // The Call hint is still in the bar, so the row and its hint agree on
         // how the user adds an alarm. It must be *visible*: this bar used to be
         // laid out at zero height when the empty state filled the column, and
         // assertExists() alone would not have noticed.
-        composeRule.onNodeWithText(str(R.string.hint_new_alarm)).assertIsDisplayed()
+        robot.assertTextDisplayed(robot.string(R.string.hint_new_alarm))
     }
 
     @Test
     fun `the New alarm row leads the list without renumbering the alarms`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        composeRule.onNodeWithText(str(R.string.alarm_new_row)).assertIsDisplayed()
+        robot.assertTextDisplayed(robot.string(R.string.alarm_new_row))
         // The digits and the printed numbers both still belong to the alarms.
-        composeRule.onNodeWithText("1 07:30 Daily ✓").assertIsDisplayed()
-        composeRule.onNodeWithText("2 22:15 Today · Once").assertIsDisplayed()
+        robot.assertTextDisplayed("1 07:30 Daily ✓")
+        robot.assertTextDisplayed("2 22:15 Today · Once")
     }
 
     @Test
     fun `the tab opens on the first alarm so OK still toggles immediately`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        press(Key.DirectionCenter) // no Down first: the first alarm holds focus
+        robot.toggleFocusedAlarm() // no Down first: the first alarm holds focus
 
-        composeRule.waitUntilAtLeastOneExists(hasText("1 07:30 Daily", substring = true), timeoutMillis = 5_000)
+        robot.awaitAnyText("1 07:30 Daily", substring = true)
         assertFalse(
             "OK toggles the first alarm, not the New alarm row",
-            dao.rows.value.single { it.id == "morning" }.enabled,
+            robot.dao.rows.value.single { it.id == "morning" }.enabled,
         )
-        composeRule.runOnIdle {
-            assertFalse(
-                "the tab did not open the editor behind the user's back",
-                navigator.current == Screen.AlarmEdit(alarmId = null),
-            )
-        }
+        robot.assertNotNewAlarmEditor("the tab did not open the editor behind the user's back")
     }
 
     @Test
     fun `OK on the New alarm row pushes the editor`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        press(Key.DirectionUp) // the leading New alarm row
-        composeRule.onNodeWithText(str(R.string.alarm_new_row)).assertIsDisplayed()
-        press(Key.DirectionCenter)
+        robot.focusNewAlarmRow() // the leading New alarm row
+        robot.assertTextDisplayed(robot.string(R.string.alarm_new_row))
+        robot.activateFocusedRow()
 
-        composeRule.runOnIdle { assertEquals(Screen.AlarmEdit(alarmId = null), navigator.current) }
+        robot.assertCurrentScreen(Screen.AlarmEdit(alarmId = null))
     }
 
     @Test
     fun `digit 1 still reaches the first alarm with the New alarm row in front`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        press(Key.One)
+        robot.selectAlarm(1)
 
-        composeRule.waitUntilAtLeastOneExists(hasText("1 07:30 Daily", substring = true), timeoutMillis = 5_000)
+        robot.awaitAnyText("1 07:30 Daily", substring = true)
         assertFalse(
             "digit 1 must reach alarm 1, not the unnumbered row above it",
-            dao.rows.value.single { it.id == "morning" }.enabled,
+            robot.dao.rows.value.single { it.id == "morning" }.enabled,
         )
-        composeRule.runOnIdle {
-            assertFalse(
-                "nor activate it",
-                navigator.current == Screen.AlarmEdit(alarmId = null),
-            )
-        }
+        robot.assertNotNewAlarmEditor("nor activate it")
     }
 
     @Test
     fun `the Star hint follows the focused row`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
         // On an alarm row: `*` opens More; OK is self-evident and omitted.
-        assertHint("*", str(R.string.hint_more))
-        composeRule.onNodeWithText("OK").assertDoesNotExist()
+        robot.assertHint("*", robot.string(R.string.hint_more))
+        robot.assertTextAbsent("OK")
 
-        press(Key.DirectionUp) // the New alarm row
+        robot.focusNewAlarmRow() // the New alarm row
 
-        assertHint("*", str(R.string.hint_settings))
+        robot.assertHint("*", robot.string(R.string.hint_settings))
     }
 
     @Test
     fun `Star on the New alarm row falls through to Settings`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        press(Key.DirectionUp) // the New alarm row: no alarm to open More for
+        robot.focusNewAlarmRow() // the New alarm row: no alarm to open More for
 
-        assertHint("*", str(R.string.hint_settings))
-        composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Star)) }
-        composeRule.runOnIdle { assertEquals(Screen.Settings, navigator.current) }
+        robot.assertHint("*", robot.string(R.string.hint_settings))
+        robot.openSettings()
+        robot.assertCurrentScreen(Screen.Settings)
     }
 
     @Test
     fun seededTabAdvertisesStarAsMore() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        assertHint("*", "More")
+        robot.assertHint("*", "More")
     }
 
     @Test
     fun emptyTabAdvertisesStarAsSettings() {
-        setTabScreen()
+        robot.show()
 
-        assertHint("*", str(R.string.hint_settings))
+        robot.assertHint("*", robot.string(R.string.hint_settings))
     }
 
     @Test
     fun `OK on the focused row toggles that alarm in the store`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        press(Key.DirectionCenter) // row 1 (07:30, enabled) → off
+        robot.toggleFocusedAlarm() // row 1 (07:30, enabled) → off
 
-        composeRule.waitUntilAtLeastOneExists(hasText("1 07:30 Daily", substring = true), timeoutMillis = 5_000)
-        val morning = dao.rows.value.single { it.id == "morning" }
+        robot.awaitAnyText("1 07:30 Daily", substring = true)
+        val morning = robot.dao.rows.value.single { it.id == "morning" }
         assertFalse("OK toggles the focused alarm off", morning.enabled)
         // The other row must not have moved with it.
-        assertFalse(dao.rows.value.single { it.id == "night" }.enabled)
-        composeRule.onNodeWithText("1 07:30 Daily ✓").assertDoesNotExist()
+        assertFalse(robot.dao.rows.value.single { it.id == "night" }.enabled)
+        robot.assertTextAbsent("1 07:30 Daily ✓")
     }
 
     @Test
     fun `Call opens a new alarm instead of the controller's timer entry`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Call)) }
+        robot.openNewAlarmWithCall()
 
         // The tab's override wins over Home's Call → timer entry default.
-        composeRule.runOnIdle { assertEquals(Screen.AlarmEdit(alarmId = null), navigator.current) }
+        robot.assertCurrentScreen(Screen.AlarmEdit(alarmId = null))
     }
 
     @Test
     fun `Star on the focused row opens that alarm's More menu`() {
-        seed()
-        setTabScreen()
+        robot.seed()
+        robot.show()
 
-        press(Key.DirectionDown) // focus the second row
-        composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Star)) }
+        robot.focusSecondAlarm() // focus the second row
+        robot.openMoreForFocusedAlarm()
 
-        composeRule.runOnIdle { assertEquals(Screen.AlarmMore(alarmId = "night"), navigator.current) }
+        robot.assertCurrentScreen(Screen.AlarmMore(alarmId = "night"))
     }
 
     @Test
     fun `Star on an empty tab falls through to the controller's Settings default`() {
-        setTabScreen()
+        robot.show()
 
-        composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Star)) }
+        robot.openSettings()
 
-        composeRule.runOnIdle { assertEquals(Screen.Settings, navigator.current) }
+        robot.assertCurrentScreen(Screen.Settings)
     }
 
     /**
@@ -382,24 +221,8 @@ class AlarmTabScreenTest {
      */
     @Test
     fun theContentFillsItsWeightedSlotSoAFollowingBarPinsToTheBottom() {
-        composeRule.setContent {
-            ClockTheme {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    AlarmTabScreen(
-                        connection = connection,
-                        navigator = navigator,
-                        controller = controller,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text("bar", modifier = Modifier.testTag("bar"))
-                }
-            }
-        }
-        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.alarm_new_row)), timeoutMillis = 5_000)
+        robot.showWithFollowingBar()
 
-        composeRule.onNodeWithTag("bar").assertIsDisplayed()
-        val gap = composeRule.onRoot().getBoundsInRoot().bottom -
-            composeRule.onNodeWithTag("bar").getBoundsInRoot().bottom
-        assertTrue("the bar must pin to the root bottom (gap=$gap)", gap < 8.dp)
+        robot.assertFollowingBarPinnedToBottom()
     }
 }
