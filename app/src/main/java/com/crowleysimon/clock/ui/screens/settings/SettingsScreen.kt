@@ -31,9 +31,9 @@ import com.crowleysimon.clock.settings.SnoozeLength
 import com.crowleysimon.clock.settings.ThemeMode
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
 import com.crowleysimon.family.ui.input.isInitialPress
 import com.crowleysimon.family.ui.input.numberShortcut
 import com.crowleysimon.family.ui.input.numberedSemantics
@@ -243,17 +243,13 @@ fun SettingsScreen(
             }
         }
         val adjust = numbered.getOrNull(selected)?.second?.adjust
-        HintBar(
-            hints = if (adjust != null) {
-                listOf(
-                    Hint(
-                        key = "◀▶",
-                        label = stringResource(R.string.hint_adjust),
-                        onClick = { adjust(1) },
-                    ),
+        SoftkeyBar(
+            center = adjust?.let {
+                Softkey(
+                    key = "←→",
+                    label = stringResource(R.string.hint_adjust),
+                    onClick = { it(1) },
                 )
-            } else {
-                emptyList()
             },
         )
     }

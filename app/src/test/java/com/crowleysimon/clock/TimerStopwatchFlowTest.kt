@@ -171,9 +171,9 @@ class TimerStopwatchFlowTest {
     @Test
     fun typingADurationAndOkStartsATimerTheRealMachineHolds() {
         composeRule.waitForIdle()
-        assertTrue("Home starts on the Timers tab", present(str(R.string.timer_new_row)))
+        assertTrue("Home starts on the Timers tab", present(str(R.string.home_empty)))
 
-        press(KeyEvent.KEYCODE_DPAD_CENTER) // the new-timer row
+        press(KeyEvent.KEYCODE_CALL) // open timer entry
         assertTrue("the timer entry opened", present("0:00"))
         // Digits group from the right: two are seconds, so `130` is 1m 30s.
         listOf(1, 3, 0).forEach { press(digit(it)) }
@@ -181,7 +181,7 @@ class TimerStopwatchFlowTest {
 
         press(KeyEvent.KEYCODE_DPAD_CENTER) // start
 
-        assertTrue("the entry popped", pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue("the entry popped", pumpUntil { present("Timer · ", substring = true) })
         val timer = machine.timers.value.singleOrNull()
         assertNotNull("the real machine holds the timer", timer)
         assertEquals("with the duration that was typed", 90_000L, timer!!.durationMs)
@@ -191,7 +191,7 @@ class TimerStopwatchFlowTest {
     @Test
     fun aThreeDigitDurationIsReadAsMinutesAndSecondsFromTheRight() {
         composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_CALL)
         // `130` = 1m 30s, not 2m 10s: the last two digits are always seconds.
         listOf(1, 3, 0).forEach { press(digit(it)) }
         press(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -203,7 +203,7 @@ class TimerStopwatchFlowTest {
     @Test
     fun aFiveDigitDurationAddsTheHoursGroup() {
         composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_CALL)
         // `10000` = 1h 00m 00s, and the entry grows an hours label.
         listOf(1, 0, 0, 0, 0).forEach { press(digit(it)) }
         assertTrue("five digits show a three-group face", present("1:00:00"))
@@ -216,14 +216,13 @@ class TimerStopwatchFlowTest {
     @Test
     fun okOnARunningTimerAsksBeforeCancellingAndConfirmingRemovesIt() {
         composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_CALL)
         listOf(5, 0).forEach { press(digit(it)) } // 5:00
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue(pumpUntil { machine.timers.value.size == 1 })
         settle()
 
         // Move onto the running row and OK: cancelling must ask first.
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue("cancelling asks first", present(str(R.string.timer_cancel_title)))
         assertEquals("and the timer is still running", 1, machine.timers.value.size)
@@ -242,14 +241,13 @@ class TimerStopwatchFlowTest {
     @Test
     fun dismissingTheCancelDialogLeavesTheTimerRunning() {
         composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_CALL)
         listOf(5, 0).forEach { press(digit(it)) }
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue(pumpUntil { machine.timers.value.size == 1 })
         val id = machine.timers.value.single().id
         settle()
 
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_CENTER) // the confirm dialog
         assertTrue(present(str(R.string.timer_cancel_title)))
         // The dialog is an M3 AlertDialog in its own window, which the
@@ -269,7 +267,7 @@ class TimerStopwatchFlowTest {
     @Test
     fun aTimerOutlivesLeavingTheEntryBecauseTheMachineOwnsIt() {
         composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_CALL)
         listOf(4, 5).forEach { press(digit(it)) } // 45 s
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue(pumpUntil { machine.timers.value.size == 1 })
@@ -285,7 +283,7 @@ class TimerStopwatchFlowTest {
         assertTrue(pumpUntil { present(str(R.string.stopwatch_start)) })
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         press(KeyEvent.KEYCODE_DPAD_LEFT) // back to Timers
-        assertTrue(pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue(pumpUntil { timerRowListed() })
 
         assertTrue("the timer survived the tab round trip", timerRowListed())
         assertEquals("and the machine still holds exactly that one", id, machine.timers.value.single().id)
@@ -294,7 +292,7 @@ class TimerStopwatchFlowTest {
     @Test
     fun startingTwoTimersListsBothAndCountsThemInTheRunningSignal() {
         composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_CALL)
         listOf(1, 0).forEach { press(digit(it)) }
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue(pumpUntil { machine.timers.value.size == 1 })
@@ -327,7 +325,7 @@ class TimerStopwatchFlowTest {
     @Test
     fun clearingTheTimerEntryStartsNothingAndStaysPut() {
         composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_CENTER) // entry opens
+        press(KeyEvent.KEYCODE_CALL) // entry opens
         assertTrue(present("0:00"))
 
         press(KeyEvent.KEYCODE_DPAD_CENTER) // OK on an empty entry
@@ -345,7 +343,7 @@ class TimerStopwatchFlowTest {
     @Test
     fun reopeningTheTimerEntryShowsTheEmptyFaceAndOkStartsNothing() {
         composeRule.waitForIdle()
-        assertTrue("Home starts on the Timers tab", present(str(R.string.timer_new_row)))
+        assertTrue("Home starts on the Timers tab", present(str(R.string.home_empty)))
 
         // Visit 1: a lone Call opens the entry; type 1,2,3 and erase the 3.
         press(KeyEvent.KEYCODE_CALL)
@@ -359,7 +357,7 @@ class TimerStopwatchFlowTest {
         // navigator and never touches the digit buffer.
         composeRule.runOnUiThread { activity.navigator.pop() }
         settle()
-        assertTrue("back on the timers tab", pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue("back on the timers tab", pumpUntil { present(str(R.string.home_empty)) })
         assertTrue("nothing was started on the way out", machine.timers.value.isEmpty())
 
         // Visit 2: the same lone Call must open a fresh entry, not the last
@@ -482,19 +480,19 @@ class TimerStopwatchFlowTest {
     @Test
     fun leftAndRightCycleTheThreeTabsAndWrapBothWays() {
         composeRule.waitForIdle()
-        assertTrue("starts on Timers", present(str(R.string.timer_new_row)))
+        assertTrue("starts on Timers", present(str(R.string.home_empty)))
 
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue("Right reaches Alarms", present(str(R.string.alarm_new_row)))
+        assertTrue("Right reaches Alarms", present(str(R.string.alarms_empty)))
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         assertTrue("Right again reaches Stopwatch", present(str(R.string.stopwatch_start)))
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue("Right wraps back to Timers", present(str(R.string.timer_new_row)))
+        assertTrue("Right wraps back to Timers", present(str(R.string.home_empty)))
 
         press(KeyEvent.KEYCODE_DPAD_LEFT)
         assertTrue("Left wraps to the last tab", present(str(R.string.stopwatch_start)))
         press(KeyEvent.KEYCODE_DPAD_LEFT)
-        assertTrue("Left again reaches Alarms", present(str(R.string.alarm_new_row)))
+        assertTrue("Left again reaches Alarms", present(str(R.string.alarms_empty)))
     }
 
     @Test
@@ -523,7 +521,7 @@ class TimerStopwatchFlowTest {
     @Test
     fun aHeldRightCyclesEveryTabBecauseDirectionsAreNotGuarded() {
         composeRule.waitForIdle()
-        assertTrue(present(str(R.string.timer_new_row)))
+        assertTrue(present(str(R.string.home_empty)))
 
         // Two events: Timers -> Alarms -> Stopwatch. A guard would have left
         // the user on Alarms.
@@ -535,11 +533,11 @@ class TimerStopwatchFlowTest {
     @Test
     fun aHeldLeftFromTheFirstTabWrapsToTheLast() {
         composeRule.waitForIdle()
-        assertTrue(present(str(R.string.timer_new_row)))
+        assertTrue(present(str(R.string.home_empty)))
 
         hold(KeyEvent.KEYCODE_DPAD_LEFT, repeats = 1) // Timers -> Stopwatch -> Alarms
 
-        assertTrue("a held Left wraps and keeps going", present(str(R.string.alarm_new_row)))
+        assertTrue("a held Left wraps and keeps going", present(str(R.string.alarms_empty)))
     }
 
     // -- settings --------------------------------------------------------------
@@ -643,26 +641,26 @@ class TimerStopwatchFlowTest {
     @Test
     fun backAtTheHomeRootDoesNotNavigateAnywhere() {
         composeRule.waitForIdle()
-        assertTrue(present(str(R.string.timer_new_row)))
+        assertTrue(present(str(R.string.home_empty)))
 
         press(KeyEvent.KEYCODE_BACK)
 
         // Nothing is pushed above Home, so Back must leave the user on Home.
-        assertTrue("Home is still showing", present(str(R.string.timer_new_row)))
+        assertTrue("Home is still showing", present(str(R.string.home_empty)))
         assertTrue("and no screen was pushed", present(str(R.string.app_name)))
     }
 
     @Test
     fun aHeldStarOpensSettingsOnlyOnce() {
         composeRule.waitForIdle()
-        assertTrue(present(str(R.string.timer_new_row)))
+        assertTrue(present(str(R.string.home_empty)))
 
         hold(KeyEvent.KEYCODE_STAR, repeats = 3)
 
         assertTrue("`*` opened Settings", pumpUntil { present("Snooze length", substring = true) })
         // A stacked Settings would need two Backs to clear.
         press(KeyEvent.KEYCODE_BACK)
-        assertTrue("one Back is enough", pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue("one Back is enough", pumpUntil { present(str(R.string.home_empty)) })
     }
 
     // -- touch taps ------------------------------------------------------------
@@ -671,7 +669,7 @@ class TimerStopwatchFlowTest {
     fun tappingTheNewTimerRowOpensTheEntryAndTappingARunningRowAsksToCancel() {
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(str(R.string.timer_new_row)).performClick()
+        composeRule.onNodeWithText(str(R.string.hint_new_timer)).performClick()
         assertTrue("the tap pushed the entry", pumpUntil { present("0:00") })
 
         // A 5:00 timer, then tap its row.
@@ -767,12 +765,12 @@ class TimerStopwatchFlowTest {
     fun theEmptyAlarmsTabKeepsItsHintBarAtTheBottomWithOnlyItsOwnHints() {
         composeRule.waitForIdle()
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present(str(R.string.alarm_new_row)) })
+        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
 
         assertTrue("Call is documented", present("Call"))
         assertTrue("and Settings", present(str(R.string.hint_settings)))
         assertTrue("obvious OK hint is omitted", !present("OK"))
-        assertTrue("obvious Tabs hint is omitted", !present("◀▶"))
+        assertTrue("obvious Tabs hint is omitted", !present("←→"))
 
         val root = composeRule.onRoot().getUnclippedBoundsInRoot()
         val hint = composeRule.onNodeWithText(str(R.string.hint_new_alarm)).getUnclippedBoundsInRoot()
@@ -893,7 +891,7 @@ class TimerStopwatchFlowTest {
             .setNotificationsEnabled(false)
 
         press(KeyEvent.KEYCODE_BACK)
-        assertTrue(pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue(pumpUntil { present(str(R.string.home_empty)) })
         press(KeyEvent.KEYCODE_STAR)
         assertTrue(pumpUntil { present("Snooze length", substring = true) })
 
@@ -941,7 +939,7 @@ class TimerStopwatchFlowTest {
     @Test
     fun theRunningRowsCountdownTicksInTheRealComposition() {
         composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_CALL)
         listOf(9, 0).forEach { press(digit(it)) } // 90 s: plenty of runway
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue(pumpUntil { machine.timers.value.size == 1 })
@@ -966,7 +964,7 @@ class TimerStopwatchFlowTest {
         composeRule.onAllNodes(isTab and isSelected()).assertCountEquals(1)
 
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present(str(R.string.alarm_new_row)) })
+        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
 
         composeRule.onNode(isTab and hasText(str(R.string.tab_alarms)) and isSelected()).assertExists()
         composeRule.onAllNodes(isTab and isSelected()).assertCountEquals(1)
@@ -977,7 +975,7 @@ class TimerStopwatchFlowTest {
     @Test
     fun theTimerEntryHoldsSixDigitsAndClampsAtNinetyNineFiftyNineFiftyNine() {
         composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_CENTER) // the new-timer row
+        press(KeyEvent.KEYCODE_CALL) // open timer entry
         assertTrue(present("0:00"))
 
         repeat(7) { press(digit(9)) } // the seventh 9 must be refused
@@ -1047,7 +1045,7 @@ class TimerStopwatchFlowTest {
     fun theLicencesListScrollsToItsLastEntry() {
         openLicences()
 
-        repeat(11) { press(KeyEvent.KEYCODE_DPAD_DOWN) } // 7 entries + margin
+        repeat(com.crowleysimon.clock.data.Licenses.entries.size - 1) { press(KeyEvent.KEYCODE_DPAD_DOWN) }
 
         assertTrue("the last entry is reachable", pumpUntil { present("JUnit 4 (test only)", substring = true) })
     }

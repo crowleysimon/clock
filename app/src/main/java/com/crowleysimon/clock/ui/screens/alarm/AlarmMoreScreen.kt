@@ -17,22 +17,24 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.crowleysimon.clock.R
 import com.crowleysimon.clock.alarm.AlarmRules
 import com.crowleysimon.clock.service.ClockConnection
+import com.crowleysimon.clock.ui.nav.Navigator
+import com.crowleysimon.clock.ui.nav.Screen
 import com.crowleysimon.family.ui.components.ConfirmDialog
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.HintBar
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.components.SoftkeyBar
 import com.crowleysimon.family.ui.input.numberedSemantics
 import com.crowleysimon.family.ui.input.shortcutNumberFor
-import com.crowleysimon.clock.ui.nav.Navigator
-import com.crowleysimon.clock.ui.nav.Screen
+import com.crowleysimon.family.ui.theme.FamilyTheme
 
 /** One action row of the alarm's More menu. */
 private data class AlarmAction(val key: String, val label: String, val action: () -> Unit)
 
 /**
- * The alarms tab's `*` menu (podcasts More pattern): Edit pushes the editor
- * for this alarm, Delete confirms and removes it (store + schedule cancel).
+ * The alarms tab's `*` menu: Edit pushes the editor for this alarm, Delete
+ * confirms and removes it, and New alarm serves as the fallback entry point
+ * alongside the `Call` shortcut.
  */
 @Composable
 fun AlarmMoreScreen(
@@ -52,8 +54,12 @@ fun AlarmMoreScreen(
         AlarmAction("delete", stringResource(R.string.alarm_more_delete)) {
             confirmDelete = true
         },
+        AlarmAction("new", stringResource(R.string.alarm_new_row)) {
+            navigator.push(Screen.AlarmEdit(alarmId = null))
+        },
     )
     val numbered = actions.mapIndexed { index, action -> index to action }
+    val colors = FamilyTheme.colors
 
     Column(modifier = Modifier.fillMaxSize()) {
         ScreenHeader(
@@ -77,17 +83,13 @@ fun AlarmMoreScreen(
             ) {
                 Text(
                     text = item.label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (item.key == "delete") {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (item.key == "delete") colors.danger else colors.textPrimary,
                     modifier = Modifier.numberedSemantics(index, item.label),
                 )
             }
         }
-        HintBar(emptyList())
+        SoftkeyBar()
     }
 
     if (confirmDelete) {

@@ -148,7 +148,7 @@ class StatusAndSettingsEffectsFlowTest {
 
         // 1. Create a 07:00 alarm via keypad -> status exposes KIND_ALARM.
         press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms tab
-        assertTrue(pumpUntil { present(str(R.string.alarm_new_row)) })
+        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
         press(KeyEvent.KEYCODE_CALL) // New alarm, prefilled 07:00
         assertTrue(pumpUntil { present(str(R.string.alarm_new_title)) && present("07:00") })
         press(KeyEvent.KEYCODE_DPAD_CENTER) // Save
@@ -161,8 +161,8 @@ class StatusAndSettingsEffectsFlowTest {
 
         // 2. Start a 2:00 timer via keypad -> timer takes priority over alarm.
         press(KeyEvent.KEYCODE_DPAD_LEFT) // Timers tab
-        assertTrue(pumpUntil { present(str(R.string.timer_new_row)) })
-        press(KeyEvent.KEYCODE_DPAD_CENTER) // Timer entry
+        assertTrue(pumpUntil { present(str(R.string.home_empty)) })
+        press(KeyEvent.KEYCODE_CALL) // Timer entry
         assertTrue(pumpUntil { present("0:00") })
         listOf(2, 0, 0).forEach { press(digit(it)) }
         assertTrue(present("2:00"))
@@ -175,7 +175,6 @@ class StatusAndSettingsEffectsFlowTest {
 
         // 3. Cancel the timer via UI confirm dialog -> falls back to alarm.
         assertTrue(pumpUntil { present("Timer · ", substring = true) })
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue(pumpUntil { present(str(R.string.timer_cancel_title)) })
         composeRule.onNodeWithText(str(R.string.timer_cancel_confirm)).performClick()
@@ -210,7 +209,7 @@ class StatusAndSettingsEffectsFlowTest {
         assertTrue(present("2 Snooze length: 15 minutes", substring = true))
 
         pressBackDispatcher()
-        assertTrue(pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue(pumpUntil { present(str(R.string.home_empty)) })
 
         // Ring an alarm and snooze via RingingActivity Call key.
         runBlocking { dao.upsert(AlarmEntity("morning", 7, 30, "DAILY", true, 0L, 0L)) }

@@ -192,15 +192,9 @@ class HeldKeyFlowTest {
         openAlarmsTab()
         assertEquals("06:00", focusedAlarmTime())
 
-        // The unnumbered "New alarm" row leads the list now, so Up reaches it
-        // before anything wraps. It has no alarm behind it, so the `*` hint
-        // (Settings, where an alarm row's is More) is what says focus is there.
-        press(KeyEvent.KEYCODE_DPAD_UP)
-        assertTrue("the leading New alarm row holds focus", present(str(R.string.hint_settings)))
-
-        // Two events from there: the first wraps to the last alarm, the
-        // second climbs to the one before it. A guard would have stopped
-        // after the wrap, leaving the last row.
+        // Two events from row 0 (06:00): the first wraps to the last alarm
+        // (20:00), the second climbs to 12:00. A guard would have stopped
+        // after the wrap, leaving 20:00.
         hold(KeyEvent.KEYCODE_DPAD_UP, repeats = 1)
 
         assertEquals("holding Up wraps to the last row and keeps climbing", "12:00", focusedAlarmTime())
@@ -228,15 +222,13 @@ class HeldKeyFlowTest {
         seedAlarms()
         openAlarmsTab()
 
-        // 4 events from row 1 on a 5-row list: down the four alarms and back
-        // to the top, which is the leading New alarm row. Its `*` hint reads
-        // Settings where an alarm row's reads More — focus is otherwise
-        // invisible, so the hint is what the assertion sees.
+        // 4 events from row 0 on a 4-row list wraps straight back to 06:00.
         hold(KeyEvent.KEYCODE_DPAD_DOWN, repeats = 3)
 
-        assertTrue(
+        assertEquals(
             "a held Down that runs off the end wraps to the first row",
-            present(str(R.string.hint_settings)),
+            "06:00",
+            focusedAlarmTime(),
         )
     }
 
@@ -286,8 +278,8 @@ class HeldKeyFlowTest {
     @Test
     fun aHeldOkOnTheTimerEntryStartsExactlyOneTimer() {
         composeRule.waitForIdle()
-        assertTrue("the timers tab leads with the new-timer row", present("New timer"))
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue("the timers tab starts empty", present(str(R.string.home_empty)))
+        press(KeyEvent.KEYCODE_CALL)
         assertTrue("the timer entry opened", present("0:00"))
         press(KeyEvent.KEYCODE_1)
         press(KeyEvent.KEYCODE_3)
@@ -349,7 +341,7 @@ class HeldKeyFlowTest {
         press(KeyEvent.KEYCODE_BACK)
         assertTrue(
             "an empty entry pops back to the timers tab",
-            pumpUntil { present("New timer") },
+            pumpUntil { present(str(R.string.home_empty)) },
         )
         assertEquals("and no timer was started", 0, machine.timers.value.size)
     }
@@ -373,11 +365,11 @@ class HeldKeyFlowTest {
     @Test
     fun aHeldPoundDoesNothingOnTheTimersTab() {
         composeRule.waitForIdle()
-        assertTrue(present("New timer"))
+        assertTrue(present(str(R.string.home_empty)))
 
         hold(KeyEvent.KEYCODE_POUND, repeats = 3)
 
-        assertTrue("still on the timers tab", present("New timer"))
+        assertTrue("still on the timers tab", present(str(R.string.home_empty)))
         // The Timers bar itself now advertises `* Settings`, so the pushed
         // screen is identified by its first row, not by the word "Settings".
         assertFalse("nothing was pushed", present("Snooze length", substring = true))
@@ -426,24 +418,24 @@ class HeldKeyFlowTest {
     @Test
     fun theGlobalKeysAreConsumedAndBackAtTheRootFinishesTheApp() {
         composeRule.waitForIdle()
-        assertTrue("the root is the timers tab", present("New timer"))
+        assertTrue("the root is the timers tab", present(str(R.string.home_empty)))
 
         // Call: the primary global action. At the root it opens the timer entry,
         // so consumption is paired with the push it is meant to cause.
         assertConsumed(keyConsumed(KeyEvent.KEYCODE_CALL), "Call at the root")
         assertTrue("Call opened the timer entry", pumpUntil { present("0:00") })
         keyConsumed(KeyEvent.KEYCODE_BACK)
-        assertTrue("back at the root", pumpUntil { present("New timer") })
+        assertTrue("back at the root", pumpUntil { present(str(R.string.home_empty)) })
 
         // `*`: the contextual menu. At the root it opens Settings.
         assertConsumed(keyConsumed(KeyEvent.KEYCODE_STAR), "* at the root")
         assertTrue("`*` opened Settings", pumpUntil { present("Snooze length", substring = true) })
         keyConsumed(KeyEvent.KEYCODE_BACK)
-        assertTrue("back at the root", pumpUntil { present("New timer") })
+        assertTrue("back at the root", pumpUntil { present(str(R.string.home_empty)) })
 
         // `#`: unassigned, yet swallowed, and inert.
         assertConsumed(keyConsumed(KeyEvent.KEYCODE_POUND), "# at the root")
-        assertTrue("`#` left the root alone", present("New timer"))
+        assertTrue("`#` left the root alone", present(str(R.string.home_empty)))
         assertFalse("and pushed nothing", present("Snooze length", substring = true))
 
         // Back: the DOWN is consumed by the framework's key tracking, not by
@@ -484,6 +476,6 @@ class HeldKeyFlowTest {
         // A second Settings pushed by either key would leave one Back still on
         // Settings, and this wait would time out.
         press(KeyEvent.KEYCODE_BACK)
-        assertTrue("one Back clears the single pushed screen", pumpUntil { present("New timer") })
+        assertTrue("one Back clears the single pushed screen", pumpUntil { present(str(R.string.home_empty)) })
     }
 }

@@ -16,8 +16,8 @@ import com.crowleysimon.clock.R
 import com.crowleysimon.clock.data.Licenses
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.HintBar
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.components.SoftkeyBar
 
 /**
  * Read-only licences list (podcasts read-only pattern): one DpadList moves
@@ -52,6 +52,6 @@ fun LicencesScreen() {
                 )
             }
         }
-        HintBar(emptyList())
+        SoftkeyBar()
     }
 }

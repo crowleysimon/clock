@@ -123,7 +123,7 @@ class AlarmScreenTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText("New timer"), timeoutMillis = 5_000)
+        composeRule.waitUntilAtLeastOneExists(hasTestTag("timers-tab"), timeoutMillis = 5_000)
         press(listOf(Key.DirectionRight))
         composeRule.waitUntilAtLeastOneExists(hasTestTag("alarms-tab"), timeoutMillis = 5_000)
     }
@@ -153,11 +153,14 @@ class AlarmScreenTest {
     }
 
     @Test
-    fun `an empty alarms tab leads with the New alarm row`() {
+    fun `an empty alarms tab shows empty state guidance`() {
         setAlarmsTab()
 
         composeRule.onNodeWithText(
-            applicationContext().getString(R.string.alarm_new_row),
+            applicationContext().getString(R.string.alarms_empty),
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText(
+            applicationContext().getString(R.string.alarms_empty_hint),
         ).assertIsDisplayed()
     }
 
@@ -274,7 +277,7 @@ class AlarmScreenTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText("New timer"), timeoutMillis = 5_000)
+        composeRule.waitUntilAtLeastOneExists(hasTestTag("timers-tab"), timeoutMillis = 5_000)
 
         composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Star)) }
 
@@ -303,7 +306,7 @@ class AlarmScreenTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText("New timer"), timeoutMillis = 5_000)
+        composeRule.waitUntilAtLeastOneExists(hasTestTag("timers-tab"), timeoutMillis = 5_000)
         composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Star)) }
         composeRule.waitUntilAtLeastOneExists(hasText("Snooze length", substring = true), timeoutMillis = 5_000)
 
@@ -329,7 +332,7 @@ class AlarmScreenTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText("New timer"), timeoutMillis = 5_000)
+        composeRule.waitUntilAtLeastOneExists(hasTestTag("timers-tab"), timeoutMillis = 5_000)
         composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Star)) }
         composeRule.waitUntilAtLeastOneExists(hasText("Snooze length", substring = true), timeoutMillis = 5_000)
 
@@ -354,7 +357,7 @@ class AlarmScreenTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText("New timer"), timeoutMillis = 5_000)
+        composeRule.waitUntilAtLeastOneExists(hasTestTag("timers-tab"), timeoutMillis = 5_000)
         composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Star)) }
         composeRule.waitUntilAtLeastOneExists(hasText("Snooze length", substring = true), timeoutMillis = 5_000)
 

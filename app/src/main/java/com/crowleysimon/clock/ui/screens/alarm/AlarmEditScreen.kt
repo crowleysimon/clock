@@ -46,10 +46,11 @@ import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.clock.timer.DurationInput
 import com.crowleysimon.clock.ui.screens.timer.DurationInputSaver
 import com.crowleysimon.clock.ui.UnitLabelledDigits
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
-import com.crowleysimon.family.ui.icons.FamilyIcons
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
+import com.crowleysimon.family.ui.icons.FamilyIcons
+import com.crowleysimon.family.ui.theme.FamilyTheme
 import com.crowleysimon.clock.ui.nav.Navigator
 
 private fun Repeat.labelRes(): Int = when (this) {
@@ -203,49 +204,46 @@ fun AlarmEditScreen(
         Spacer(modifier = Modifier.height(12.dp))
         RepeatRow(label = stringResource(currentRepeat().labelRes()))
         Spacer(modifier = Modifier.weight(1f))
-        HintBar(
-            hints = buildList {
-                if (input.digits.isNotEmpty()) {
-                    add(
-                        Hint(
-                            key = "OK",
-                            label = stringResource(R.string.hint_save),
-                            onClick = save,
-                        ),
-                    )
-                }
-                add(
-                    Hint(
-                        key = "◀▶",
-                        label = stringResource(R.string.hint_repeat),
-                        onClick = { cycleRepeat(+1) },
-                    ),
+        SoftkeyBar(
+            left = if (input.digits.isNotEmpty()) {
+                Softkey(
+                    key = "OK",
+                    label = stringResource(R.string.hint_save),
+                    onClick = save,
                 )
-                if (input.digits.isNotEmpty()) {
-                    add(
-                        Hint(
-                            key = "Back",
-                            label = stringResource(R.string.hint_erase),
-                            onClick = erase,
-                        ),
-                    )
-                }
+            } else {
+                null
+            },
+            center = Softkey(
+                key = "←→",
+                label = stringResource(R.string.hint_repeat),
+                onClick = { cycleRepeat(+1) },
+            ),
+            right = if (input.digits.isNotEmpty()) {
+                Softkey(
+                    key = "Back",
+                    label = stringResource(R.string.hint_erase),
+                    onClick = erase,
+                )
+            } else {
+                null
             },
         )
     }
 }
 
-/** Right-aligned `07:30` framed in a subtle card with hh/mm unit labels beneath. */
+/** Centered `07:30` framed in a compact v2 `surfaceSubtle` card with hh/mm unit labels beneath. */
 @Composable
 private fun TimeEntryFace(display: String, hasDigits: Boolean) {
-    val shape = RoundedCornerShape(24.dp)
+    val colors = FamilyTheme.colors
+    val shape = RoundedCornerShape(10.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, shape)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.End,
+            .padding(horizontal = 12.dp)
+            .background(colors.surfaceSubtle, shape)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         UnitLabelledDigits(
             display = display,
@@ -255,53 +253,53 @@ private fun TimeEntryFace(display: String, hasDigits: Boolean) {
             ),
             digitStyle = MaterialTheme.typography.displayLarge.copy(
                 fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum",
             ),
             digitColor = if (hasDigits) {
-                MaterialTheme.colorScheme.onSurface
+                colors.textPrimary
             } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                colors.textSecondary.copy(alpha = 0.55f)
             },
-            textAlign = TextAlign.End,
+            textAlign = TextAlign.Center,
         )
     }
 }
 
-/** The current repeat, cycled with Left/Right — labels are resources. */
+/** The current repeat, cycled with Left/Right — centered compact selector. */
 @Composable
 private fun RepeatRow(label: String) {
-    val pillShape = RoundedCornerShape(999.dp)
+    val colors = FamilyTheme.colors
+    val shape = RoundedCornerShape(8.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.End,
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier
-                .background(MaterialTheme.colorScheme.primaryContainer, pillShape)
-                .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), pillShape)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .background(colors.accentSoft, shape)
+                .border(1.dp, colors.accent.copy(alpha = 0.35f), shape)
+                .padding(horizontal = 12.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 imageVector = FamilyIcons.ChevronLeft,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                modifier = Modifier.size(16.dp),
+                tint = colors.accent.copy(alpha = 0.75f),
+                modifier = Modifier.size(14.dp),
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = colors.accent,
             )
             Icon(
                 imageVector = FamilyIcons.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                modifier = Modifier.size(16.dp),
+                tint = colors.accent.copy(alpha = 0.75f),
+                modifier = Modifier.size(14.dp),
             )
         }
     }

@@ -38,9 +38,10 @@ import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.clock.timer.DurationEntry
 import com.crowleysimon.clock.timer.DurationInput
 import com.crowleysimon.clock.ui.UnitLabelledDigits
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
 import com.crowleysimon.family.ui.components.ScreenHeader
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
+import com.crowleysimon.family.ui.theme.FamilyTheme
 import com.crowleysimon.clock.ui.nav.Navigator
 
 /**
@@ -118,26 +119,24 @@ fun TimerEntryScreen(
             hasDigits = input.digits.isNotEmpty(),
         )
         Spacer(modifier = Modifier.weight(1f))
-        HintBar(
-            hints = buildList {
-                if (canStart) {
-                    add(
-                        Hint(
-                            key = "OK",
-                            label = stringResource(R.string.hint_start),
-                            onClick = startTimer,
-                        ),
-                    )
-                }
-                if (input.digits.isNotEmpty()) {
-                    add(
-                        Hint(
-                            key = "Back",
-                            label = stringResource(R.string.hint_erase),
-                            onClick = erase,
-                        ),
-                    )
-                }
+        SoftkeyBar(
+            left = if (canStart) {
+                Softkey(
+                    key = "OK",
+                    label = stringResource(R.string.hint_start),
+                    onClick = startTimer,
+                )
+            } else {
+                null
+            },
+            right = if (input.digits.isNotEmpty()) {
+                Softkey(
+                    key = "Back",
+                    label = stringResource(R.string.hint_erase),
+                    onClick = erase,
+                )
+            } else {
+                null
             },
         )
     }
@@ -149,41 +148,41 @@ internal val DurationInputSaver = Saver<DurationInput, String>(
     restore = { digits -> DurationInput(digits.map { it - '0' }) },
 )
 
-/** Right-aligned digits (`1:23` / `1:00:00`) framed in a subtle card with unit labels beneath. */
+/** Centered digits (`1:23` / `1:00:00`) framed in a compact v2 `surfaceSubtle` card. */
 @Composable
 private fun DigitGroups(millis: Long, hasDigits: Boolean) {
+    val colors = FamilyTheme.colors
     val display = DurationEntry.display(millis)
     val units = if (display.split(':').size == 3) {
         listOf(R.string.timer_unit_hours, R.string.timer_unit_minutes, R.string.timer_unit_seconds)
     } else {
         listOf(R.string.timer_unit_minutes, R.string.timer_unit_seconds)
     }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(10.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, shape)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.End,
+            .padding(horizontal = 12.dp)
+            .background(colors.surfaceSubtle, shape)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         UnitLabelledDigits(
             display = display,
             units = units.map { stringResource(it) },
             digitStyle = MaterialTheme.typography.displayLarge.copy(
                 fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum",
             ),
             digitColor = if (hasDigits) {
-                MaterialTheme.colorScheme.onSurface
+                colors.textPrimary
             } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                colors.textSecondary.copy(alpha = 0.55f)
             },
-            textAlign = TextAlign.End,
+            textAlign = TextAlign.Center,
             // Step the size down so even the six-digit face fits cleanly on 200 dp.
             autoSize = TextAutoSize.StepBased(
                 minFontSize = 24.sp,
-                maxFontSize = 54.sp,
+                maxFontSize = 48.sp,
             ),
             softWrap = false,
         )

@@ -6,7 +6,8 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.WindowInsets as OverriddenWindowInsets
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.waitUntilAtLeastOneExists
@@ -111,21 +112,21 @@ class HintBarEdgeToEdgeTest {
             }
         }
         composeRule.waitUntilAtLeastOneExists(
-            hasText(str(R.string.timer_new_row)),
+            androidx.compose.ui.test.hasTestTag("hint-bar"),
             timeoutMillis = 5_000,
         )
+        composeRule.onNodeWithTag("hint-bar").assertIsDisplayed()
 
         val pixels = composeRule.onRoot().captureToImage().toPixelMap()
         val centre = pixels.width / 2
         val bottom = pixels[centre, pixels.height - 2]
-        // Inset above the bottom edge: inside the hint bar whether or not the
-        // bar covers the navigation-bar strip (its text sits above it either
-        // way), so this is the bar's own colour.
+        // In v2, SoftkeyBar is flush on the root background with a 1.dp top divider,
+        // owning the bottom nav-bar inset so its background reaches the screen edge.
         val insideTheHintBar = pixels[centre, pixels.height - navBarPx - 2]
         val screenBackground = pixels[pixels.width - 2, 2]
 
-        assertNotEquals(
-            "the screen background must be visible somewhere other than the bar",
+        assertEquals(
+            "the SoftkeyBar's background matches the v2 screen canvas",
             screenBackground,
             insideTheHintBar,
         )

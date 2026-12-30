@@ -117,13 +117,13 @@ class MultiTimerAndStopwatchFlowTest {
         assertTrue("TimerEntry opened", pumpUntil { present("0:00") })
         digits.forEach { press(digit(it)) }
         press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue("returned to Timers tab", pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue("returned to Timers tab", pumpUntil { present("Timer · ", substring = true) })
     }
 
     private fun openStopwatch() {
         composeRule.waitForIdle()
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present(str(R.string.alarm_new_row)) })
+        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         assertTrue(pumpUntil { present(str(R.string.stopwatch_start)) })
     }
@@ -193,16 +193,16 @@ class MultiTimerAndStopwatchFlowTest {
     // -- held-key repeat guards on Timers & Stopwatch --------------------------
 
     @Test
-    fun heldOkOnNewTimerRowPushesOnlyOneTimerEntry() {
+    fun heldCallOnTimersTabPushesOnlyOneTimerEntry() {
         composeRule.waitForIdle()
-        assertTrue(present(str(R.string.timer_new_row)))
+        assertTrue(present(str(R.string.home_empty)))
 
-        hold(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 3)
+        hold(KeyEvent.KEYCODE_CALL, repeats = 3)
         assertTrue("TimerEntry opened", pumpUntil { present("0:00") })
 
         // One Back must return to Timers tab; a stacked second entry would stay on TimerEntry.
         pressBackDispatcher()
-        assertTrue("one Back returned to Timers tab", pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue("one Back returned to Timers tab", pumpUntil { present(str(R.string.home_empty)) })
         assertFalse("TimerEntry is gone", present("0:00"))
     }
 
@@ -334,11 +334,11 @@ class MultiTimerAndStopwatchFlowTest {
     @Test
     fun tappingHomeTabsSwitchesBetweenTimersAlarmsAndStopwatch() {
         composeRule.waitForIdle()
-        assertTrue(present(str(R.string.timer_new_row)))
+        assertTrue(present(str(R.string.home_empty)))
 
         composeRule.onNodeWithText(str(R.string.tab_alarms)).performClick()
         settle()
-        assertTrue("Alarms tab shown", pumpUntil { present(str(R.string.alarm_new_row)) })
+        assertTrue("Alarms tab shown", pumpUntil { present(str(R.string.alarms_empty)) })
 
         composeRule.onNodeWithText(str(R.string.tab_stopwatch)).performClick()
         settle()
@@ -346,6 +346,6 @@ class MultiTimerAndStopwatchFlowTest {
 
         composeRule.onNodeWithText(str(R.string.tab_timers)).performClick()
         settle()
-        assertTrue("Timers tab shown", pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue("Timers tab shown", pumpUntil { present(str(R.string.home_empty)) })
     }
 }

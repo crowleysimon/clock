@@ -79,7 +79,7 @@ class StopwatchScreenTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText("New timer"), timeoutMillis = 5_000)
+        composeRule.waitUntilAtLeastOneExists(hasTestTag("timers-tab"), timeoutMillis = 5_000)
         press(listOf(Key.DirectionRight, Key.DirectionRight))
         composeRule.waitUntilAtLeastOneExists(hasTestTag("stopwatch-elapsed"), timeoutMillis = 5_000)
     }

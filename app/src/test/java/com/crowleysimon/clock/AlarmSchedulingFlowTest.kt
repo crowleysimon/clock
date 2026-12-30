@@ -819,7 +819,7 @@ class AlarmSchedulingFlowTest {
     @Test
     fun starOnAnEmptyAlarmsTabStillPushesSettingsThroughTheRealDispatch() {
         press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms tab, no seeds
-        assertTrue(pumpUntil { present(context.getString(R.string.alarm_new_row)) })
+        assertTrue(pumpUntil { present(context.getString(R.string.alarms_empty)) })
 
         press(KeyEvent.KEYCODE_STAR)
 
@@ -828,7 +828,7 @@ class AlarmSchedulingFlowTest {
             pumpUntil { present(context.getString(R.string.settings_title)) },
         )
         press(KeyEvent.KEYCODE_BACK)
-        assertTrue("one Back returns to the alarms tab", pumpUntil { present(context.getString(R.string.alarm_new_row)) })
+        assertTrue("one Back returns to the alarms tab", pumpUntil { present(context.getString(R.string.alarms_empty)) })
     }
 
     @Test

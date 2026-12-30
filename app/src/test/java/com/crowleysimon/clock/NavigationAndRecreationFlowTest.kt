@@ -123,7 +123,7 @@ class NavigationAndRecreationFlowTest {
         composeRule.waitForIdle()
         // Move to Stopwatch tab before opening Settings.
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present(str(R.string.alarm_new_row)) })
+        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
         assertTrue(pumpUntil { present(str(R.string.stopwatch_start)) })
 
@@ -172,11 +172,11 @@ class NavigationAndRecreationFlowTest {
     fun activeTabSurvivesActivityRecreation() {
         composeRule.waitForIdle()
         press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms
-        assertTrue(pumpUntil { present(str(R.string.alarm_new_row)) })
+        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
 
         composeRule.activityRule.scenario.recreate()
         settle()
-        assertTrue("Alarms tab survived recreation", pumpUntil { present(str(R.string.alarm_new_row)) })
+        assertTrue("Alarms tab survived recreation", pumpUntil { present(str(R.string.alarms_empty)) })
         assertEquals(HomeTab.ALARMS, activity.navigator.activeTab)
 
         press(KeyEvent.KEYCODE_DPAD_RIGHT) // Stopwatch
@@ -207,7 +207,7 @@ class NavigationAndRecreationFlowTest {
         assertEquals(Screen.Settings, activity.navigator.current)
 
         pressBackDispatcher()
-        assertTrue("second Back reaches Home Timers", pumpUntil { present(str(R.string.timer_new_row)) })
+        assertTrue("second Back reaches Home Timers", pumpUntil { present(str(R.string.home_empty)) })
         assertEquals(Screen.Home, activity.navigator.current)
     }
 
@@ -328,25 +328,19 @@ class NavigationAndRecreationFlowTest {
     }
 
     @Test
-    fun alarmsTabLeadingNewAlarmRowOpensSettingsOnStarAndEditorOnOk() {
-        seedAlarms(alarm("a1", 6, 0))
+    fun emptyAlarmsTabOpensSettingsOnStarAndEditorOnCall() {
         composeRule.waitForIdle()
 
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present("1 06:00 Daily ✓") })
+        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
+        assertTrue("hint bar advertises Settings on empty Alarms tab", pumpUntil { present(str(R.string.hint_settings)) })
 
-        // Move up from first alarm onto the leading "New alarm" row.
-        press(KeyEvent.KEYCODE_DPAD_UP)
-        assertTrue("hint bar switches to Settings on New alarm row", pumpUntil { present(str(R.string.hint_settings)) })
-
-        // `*` on the New alarm row delegates to Home's Settings, not AlarmMore.
         press(KeyEvent.KEYCODE_STAR)
         assertTrue("Settings opened", pumpUntil { present("Snooze length", substring = true) })
         pressBackDispatcher()
-        assertTrue("returned to Alarms tab", pumpUntil { present("1 06:00 Daily ✓") })
+        assertTrue("returned to empty Alarms tab", pumpUntil { present(str(R.string.alarms_empty)) })
 
-        // Focus is still on the leading New alarm row; OK pushes New alarm editor.
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        press(KeyEvent.KEYCODE_CALL)
         assertTrue("New alarm editor opened", pumpUntil { present(str(R.string.alarm_new_title)) && present("07:00") })
     }
 }

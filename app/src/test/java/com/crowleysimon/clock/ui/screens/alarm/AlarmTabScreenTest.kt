@@ -205,27 +205,22 @@ class AlarmTabScreenTest {
     }
 
     @Test
-    fun `an empty tab leads with the New alarm row and shows only non-obvious hints`() {
+    fun `an empty tab shows empty state guidance and only non-obvious hints`() {
         setTabScreen()
 
-        // The Timers tab's affordance, mirrored: the add row is the list.
-        composeRule.onNodeWithText(str(R.string.alarm_new_row)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.alarms_empty)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.alarms_empty_hint)).assertIsDisplayed()
         composeRule.onNodeWithText("OK").assertDoesNotExist()
-        composeRule.onNodeWithText("◀▶").assertDoesNotExist()
-        // The Call hint is still in the bar, so the row and its hint agree on
-        // how the user adds an alarm. It must be *visible*: this bar used to be
-        // laid out at zero height when the empty state filled the column, and
-        // assertExists() alone would not have noticed.
+        composeRule.onNodeWithText("←→").assertDoesNotExist()
         composeRule.onNodeWithText(str(R.string.hint_new_alarm)).assertIsDisplayed()
     }
 
     @Test
-    fun `the New alarm row leads the list without renumbering the alarms`() {
+    fun `alarms are numbered starting at 1 with no redundant New alarm row`() {
         seed()
         setTabScreen()
 
-        composeRule.onNodeWithText(str(R.string.alarm_new_row)).assertIsDisplayed()
-        // The digits and the printed numbers both still belong to the alarms.
+        composeRule.onNodeWithText(str(R.string.alarm_new_row)).assertDoesNotExist()
         composeRule.onNodeWithText("1 07:30 Daily ✓").assertIsDisplayed()
         composeRule.onNodeWithText("2 22:15 Today · Once").assertIsDisplayed()
     }
@@ -251,13 +246,11 @@ class AlarmTabScreenTest {
     }
 
     @Test
-    fun `OK on the New alarm row pushes the editor`() {
+    fun `Call pushes the new-alarm editor`() {
         seed()
         setTabScreen()
 
-        press(Key.DirectionUp) // the leading New alarm row
-        composeRule.onNodeWithText(str(R.string.alarm_new_row)).assertIsDisplayed()
-        press(Key.DirectionCenter)
+        composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Call)) }
 
         composeRule.runOnIdle { assertEquals(Screen.AlarmEdit(alarmId = null), navigator.current) }
     }
@@ -283,25 +276,18 @@ class AlarmTabScreenTest {
     }
 
     @Test
-    fun `the Star hint follows the focused row`() {
+    fun `the Star hint follows whether alarms exist`() {
         seed()
         setTabScreen()
 
         // On an alarm row: `*` opens More; OK is self-evident and omitted.
         assertHint("*", str(R.string.hint_more))
         composeRule.onNodeWithText("OK").assertDoesNotExist()
-
-        press(Key.DirectionUp) // the New alarm row
-
-        assertHint("*", str(R.string.hint_settings))
     }
 
     @Test
-    fun `Star on the New alarm row falls through to Settings`() {
-        seed()
+    fun `Star on an empty tab advertises and opens Settings`() {
         setTabScreen()
-
-        press(Key.DirectionUp) // the New alarm row: no alarm to open More for
 
         assertHint("*", str(R.string.hint_settings))
         composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Star)) }
@@ -395,7 +381,7 @@ class AlarmTabScreenTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.alarm_new_row)), timeoutMillis = 5_000)
+        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.alarms_empty)), timeoutMillis = 5_000)
 
         composeRule.onNodeWithTag("bar").assertIsDisplayed()
         val gap = composeRule.onRoot().getBoundsInRoot().bottom -

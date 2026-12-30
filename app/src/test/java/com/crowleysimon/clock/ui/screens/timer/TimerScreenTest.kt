@@ -116,28 +116,45 @@ class TimerScreenTest {
     }
 
     @Test
-    fun `the timers tab shows the new timer row and running rows`() {
+    fun `the timers tab shows running rows with no redundant New timer row`() {
         machine.startTimer(60_000)
         setRoot()
 
-        composeRule.onNodeWithText("New timer").assertIsDisplayed()
+        composeRule.onNodeWithText("New timer").assertDoesNotExist()
         composeRule.onNodeWithText("1 Timer · 1:00").assertIsDisplayed()
     }
 
     @Test
-    fun `OK on the new timer row opens the entry`() {
-        setRoot()
+    fun `Call on the timers tab opens the entry`() {
+        val nav = Navigator()
+        val controller = AppController(nav)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalClock provides clock) {
+                ClockTheme {
+                    ClockRoot(navigator = nav, controller = controller, connection = connection)
+                }
+            }
+        }
 
-        press(Key.DirectionCenter)
+        composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Call)) }
 
         composeRule.onNodeWithText("0:00").assertIsDisplayed()
-        composeRule.runOnIdle { assertEquals(Screen.TimerEntry, navigator.current) }
+        composeRule.runOnIdle { assertEquals(Screen.TimerEntry, nav.current) }
     }
 
     @Test
     fun `digits append with microwave grouping and Back erases`() {
-        setRoot()
-        press(Key.DirectionCenter) // entry
+        val nav = Navigator()
+        val controller = AppController(nav)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalClock provides clock) {
+                ClockTheme {
+                    ClockRoot(navigator = nav, controller = controller, connection = connection)
+                }
+            }
+        }
+        composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Call)) }
+        composeRule.waitForIdle()
 
         press(listOf(Key.One, Key.Two, Key.Three))
         composeRule.onNodeWithText("1:23").assertIsDisplayed()
@@ -149,28 +166,46 @@ class TimerScreenTest {
         press(Key.Back)
         composeRule.onNodeWithText("0:00").assertIsDisplayed()
         press(Key.Back)
-        composeRule.runOnIdle { assertEquals(Screen.Home, navigator.current) }
+        composeRule.runOnIdle { assertEquals(Screen.Home, nav.current) }
     }
 
     @Test
     fun `Back on an empty entry pops home`() {
-        setRoot()
-        press(Key.DirectionCenter) // entry
+        val nav = Navigator()
+        val controller = AppController(nav)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalClock provides clock) {
+                ClockTheme {
+                    ClockRoot(navigator = nav, controller = controller, connection = connection)
+                }
+            }
+        }
+        composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Call)) }
+        composeRule.waitForIdle()
 
         press(Key.Back)
 
-        composeRule.runOnIdle { assertEquals(Screen.Home, navigator.current) }
+        composeRule.runOnIdle { assertEquals(Screen.Home, nav.current) }
     }
 
     @Test
     fun `OK starts the timer and pops home with the row present`() {
-        setRoot()
-        press(Key.DirectionCenter) // entry
+        val nav = Navigator()
+        val controller = AppController(nav)
+        composeRule.setContent {
+            CompositionLocalProvider(LocalClock provides clock) {
+                ClockTheme {
+                    ClockRoot(navigator = nav, controller = controller, connection = connection)
+                }
+            }
+        }
+        composeRule.runOnIdle { assertTrue(controller.handleKey(HardwareKey.Call)) }
+        composeRule.waitForIdle()
 
         press(listOf(Key.One, Key.Two, Key.Three))
         press(Key.DirectionCenter)
 
-        composeRule.runOnIdle { assertEquals(Screen.Home, navigator.current) }
+        composeRule.runOnIdle { assertEquals(Screen.Home, nav.current) }
         val timer = machine.timers.value.single()
         assertEquals(83_000L, timer.durationMs)
         assertEquals(84_000L, timer.endsAt)
@@ -182,7 +217,7 @@ class TimerScreenTest {
         machine.startTimer(60_000)
         setRoot()
 
-        press(listOf(Key.DirectionDown, Key.DirectionCenter)) // focus the row, open dialog
+        press(Key.DirectionCenter) // row 0 is the running timer
         composeRule.onNodeWithText("Cancel timer?").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel timer").performClick()
         composeRule.waitForIdle()

@@ -122,8 +122,9 @@ class HomeScreenTest {
 
         composeRule.onNodeWithText(str(R.string.app_name)).assertIsDisplayed()
         assertTabSelected(str(R.string.tab_timers))
-        // The Timers tab is the one showing: its "New timer" row is on screen.
-        composeRule.onNodeWithText(str(R.string.timer_new_row)).assertIsDisplayed()
+        // The Timers tab is the one showing: open-canvas empty state is on screen.
+        composeRule.onNodeWithText(str(R.string.home_empty)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.timers_empty_hint)).assertIsDisplayed()
     }
 
     @Test
@@ -165,13 +166,13 @@ class HomeScreenTest {
     fun `each tab renders its own content`() {
         setHome()
 
-        composeRule.onNodeWithText(str(R.string.timer_new_row)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.home_empty)).assertIsDisplayed()
 
         press(Key.DirectionRight)
         composeRule.waitUntilAtLeastOneExists(hasText("07:30 Daily", substring = true), timeoutMillis = 5_000)
         composeRule.onNodeWithText("07:30 Daily", substring = true).assertIsDisplayed()
-        // The timers tab's row is gone now that the alarms tab is showing.
-        composeRule.onNodeWithText(str(R.string.timer_new_row)).assertDoesNotExist()
+        // The timers tab's empty state is gone now that the alarms tab is showing.
+        composeRule.onNodeWithText(str(R.string.home_empty)).assertDoesNotExist()
 
         press(Key.DirectionRight)
         composeRule.waitUntilAtLeastOneExists(hasTestTag("stopwatch-elapsed"), timeoutMillis = 5_000)

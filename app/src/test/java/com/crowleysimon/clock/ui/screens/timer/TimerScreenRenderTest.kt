@@ -86,7 +86,7 @@ class TimerScreenRenderTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.timer_new_row)), timeoutMillis = 5_000)
+        composeRule.waitUntilAtLeastOneExists(androidx.compose.ui.test.hasTestTag("timers-tab"), timeoutMillis = 5_000)
     }
 
     private fun press(keys: List<Key>) {
@@ -99,15 +99,16 @@ class TimerScreenRenderTest {
     private fun press(key: Key) = press(listOf(key))
 
     @Test
-    fun `an empty tab shows only the new-timer row and its hints`() {
+    fun `an empty tab shows empty state guidance and softkey hints`() {
         setTimersScreen()
 
         composeRule.onNodeWithTag("timers-tab").assertExists()
-        composeRule.onNodeWithText(str(R.string.timer_new_row)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.home_empty)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.timers_empty_hint)).assertIsDisplayed()
         composeRule.onNodeWithText(str(R.string.hint_new_timer)).assertIsDisplayed()
         composeRule.onNodeWithText(str(R.string.hint_settings)).assertIsDisplayed()
         composeRule.onNodeWithText("OK").assertDoesNotExist()
-        composeRule.onNodeWithText("◀▶").assertDoesNotExist()
+        composeRule.onNodeWithText("←→").assertDoesNotExist()
         assertTrue(machine.timers.value.isEmpty())
     }
 
@@ -136,10 +137,10 @@ class TimerScreenRenderTest {
     }
 
     @Test
-    fun `OK on the new-timer row pushes the entry`() {
+    fun `tapping Set timer softkey pushes the entry`() {
         setTimersScreen()
 
-        press(Key.DirectionCenter)
+        composeRule.onNodeWithText(str(R.string.hint_new_timer)).performClick()
 
         composeRule.runOnIdle { assertEquals(Screen.TimerEntry, navigator.current) }
     }
@@ -149,7 +150,7 @@ class TimerScreenRenderTest {
         machine.startTimer(60_000)
         setTimersScreen()
 
-        press(listOf(Key.DirectionDown, Key.DirectionCenter))
+        press(Key.DirectionCenter)
 
         composeRule.onNodeWithText(str(R.string.timer_cancel_title)).assertIsDisplayed()
         composeRule.onNodeWithText(str(R.string.timer_cancel_message)).assertIsDisplayed()
@@ -165,7 +166,7 @@ class TimerScreenRenderTest {
         machine.startTimer(60_000)
         setTimersScreen()
 
-        press(listOf(Key.DirectionDown, Key.DirectionCenter))
+        press(Key.DirectionCenter)
         composeRule.onNode(
             hasText(str(R.string.common_cancel)) and hasAnyAncestor(isDialog()),
         ).performClick()
@@ -201,7 +202,7 @@ class TimerScreenRenderTest {
                 }
             }
         }
-        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.timer_new_row)), timeoutMillis = 5_000)
+        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.home_empty)), timeoutMillis = 5_000)
 
         composeRule.onNodeWithTag("bar").assertIsDisplayed()
         val gap = composeRule.onRoot().getBoundsInRoot().bottom -
