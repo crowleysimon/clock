@@ -10,7 +10,23 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.LocalClock
 import com.crowleysimon.clock.R
@@ -18,7 +34,6 @@ import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.clock.service.ClockStateMachine
 import com.crowleysimon.clock.testing.FakeRinger
 import com.crowleysimon.clock.testing.MutableClock
-import com.crowleysimon.clock.testing.robots.timerscreens.StopwatchScreenRobot
 import com.crowleysimon.clock.ui.theme.ClockTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,7 +57,7 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 class StopwatchScreenRenderTest {
     @get:Rule
-    val composeRule = StopwatchScreenRobot()
+    val composeRule = createComposeRule()
 
     private val clock = MutableClock(nowMillis = 1_000)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -74,10 +90,15 @@ class StopwatchScreenRenderTest {
                 }
             }
         }
-        composeRule.awaitAnyText(str(R.string.stopwatch_start))
+        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.stopwatch_start)), timeoutMillis = 5_000)
     }
 
-    private fun press(keys: List<Key>) = composeRule.press(keys)
+    private fun press(keys: List<Key>) {
+        keys.forEach { key ->
+            composeRule.onRoot().performKeyInput { pressKey(key) }
+            composeRule.waitForIdle()
+        }
+    }
 
     private fun press(key: Key) = press(listOf(key))
 
@@ -85,15 +106,15 @@ class StopwatchScreenRenderTest {
     fun `a stopped stopwatch reads zero and offers Start and Reset`() {
         setStopwatchScreen()
 
-        composeRule.assertTagExists("stopwatch-tab")
-        composeRule.assertElapsed("00:00.00")
-        composeRule.assertTextDisplayed(str(R.string.stopwatch_start))
-        composeRule.assertTextDisplayed(str(R.string.stopwatch_reset))
-        composeRule.assertTextAbsent(str(R.string.stopwatch_resume))
-        composeRule.assertTextDisplayed(str(R.string.hint_settings))
-        composeRule.assertTextAbsent("OK")
-        composeRule.assertTextAbsent("1-3")
-        composeRule.assertTextAbsent("◀▶")
+        composeRule.onNodeWithTag("stopwatch-tab").assertExists()
+        composeRule.onNodeWithTag("stopwatch-elapsed").assert(hasText("00:00.00"))
+        composeRule.onNodeWithText(str(R.string.stopwatch_start)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.stopwatch_reset)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.stopwatch_resume)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.hint_settings)).assertIsDisplayed()
+        composeRule.onNodeWithText("OK").assertDoesNotExist()
+        composeRule.onNodeWithText("1-3").assertDoesNotExist()
+        composeRule.onNodeWithText("◀▶").assertDoesNotExist()
     }
 
     @Test
@@ -103,8 +124,8 @@ class StopwatchScreenRenderTest {
         press(Key.DirectionCenter) // Start
         composeRule.runOnIdle { clock.nowMillis = 12_345 }
 
-        composeRule.awaitAnyText("00:11.34")
-        composeRule.assertElapsed("00:11.34")
+        composeRule.waitUntilAtLeastOneExists(hasText("00:11.34"), timeoutMillis = 5_000)
+        composeRule.onNodeWithTag("stopwatch-elapsed").assert(hasText("00:11.34"))
     }
 
     @Test
@@ -116,10 +137,10 @@ class StopwatchScreenRenderTest {
         press(Key.DirectionCenter) // Pause
         composeRule.runOnIdle { clock.nowMillis = 60_000 } // time moves on
 
-        composeRule.assertElapsed("00:05.00")
-        composeRule.assertTextDisplayed(str(R.string.stopwatch_resume))
-        composeRule.assertTextAbsent(str(R.string.stopwatch_lap))
-        composeRule.assertTextAbsent(str(R.string.stopwatch_start))
+        composeRule.onNodeWithTag("stopwatch-elapsed").assert(hasText("00:05.00"))
+        composeRule.onNodeWithText(str(R.string.stopwatch_resume)).assertIsDisplayed()
+        composeRule.onNodeWithText(str(R.string.stopwatch_lap)).assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.stopwatch_start)).assertDoesNotExist()
     }
 
     @Test
@@ -130,10 +151,13 @@ class StopwatchScreenRenderTest {
         composeRule.runOnIdle { clock.nowMillis = 2_000 } // elapsed 1s
         press(listOf(Key.DirectionDown, Key.DirectionCenter)) // focus Lap, lap it
 
-        composeRule.awaitAnyText("Lap 1 · 00:01.00 · +00:01.00")
-        composeRule.assertTextDisplayed("Lap 1 · 00:01.00 · +00:01.00")
+        composeRule.waitUntilAtLeastOneExists(
+            hasText("Lap 1 · 00:01.00 · +00:01.00"),
+            timeoutMillis = 5_000,
+        )
+        composeRule.onNodeWithText("Lap 1 · 00:01.00 · +00:01.00").assertIsDisplayed()
         // The controls stay contextual: still running, so Pause is there.
-        composeRule.assertTextDisplayed(str(R.string.stopwatch_pause))
+        composeRule.onNodeWithText(str(R.string.stopwatch_pause)).assertIsDisplayed()
         assertEquals(listOf(1_000L), machine.stopwatch.value.laps)
     }
 
@@ -154,9 +178,17 @@ class StopwatchScreenRenderTest {
 
         val newestLap = "Lap 2 · 00:02.00 · +00:01.00"
         val oldestLap = "Lap 1 · 00:01.00 · +00:01.00"
-        composeRule.awaitAnyText(newestLap)
+        composeRule.waitUntilAtLeastOneExists(hasText(newestLap), timeoutMillis = 5_000)
 
-        composeRule.assertNewestLapAbove(newestLap, oldestLap)
+        val newest = composeRule.onNodeWithText(newestLap)
+        val oldest = composeRule.onNodeWithText(oldestLap)
+        newest.assertIsDisplayed()
+        val newestTop = newest.getBoundsInRoot().top
+        val oldestTop = oldest.getBoundsInRoot().top
+        assertTrue(
+            "the newest lap must render above the older one (newest=$newestTop, oldest=$oldestTop)",
+            newestTop < oldestTop,
+        )
     }
 
     @Test
@@ -166,12 +198,12 @@ class StopwatchScreenRenderTest {
         press(Key.DirectionCenter) // Start
         composeRule.runOnIdle { clock.nowMillis = 2_000 }
         press(listOf(Key.DirectionDown, Key.DirectionCenter)) // Lap
-        composeRule.awaitAnyText("Lap 1 · 00:01.00 · +00:01.00")
+        composeRule.waitUntilAtLeastOneExists(hasText("Lap 1 · 00:01.00 · +00:01.00"), timeoutMillis = 5_000)
         press(listOf(Key.DirectionDown, Key.DirectionCenter)) // Reset
 
-        composeRule.assertElapsed("00:00.00")
-        composeRule.assertTextAbsent("Lap 1 · 00:01.00 · +00:01.00")
-        composeRule.assertTextDisplayed(str(R.string.stopwatch_start))
+        composeRule.onNodeWithTag("stopwatch-elapsed").assert(hasText("00:00.00"))
+        composeRule.onNodeWithText("Lap 1 · 00:01.00 · +00:01.00").assertDoesNotExist()
+        composeRule.onNodeWithText(str(R.string.stopwatch_start)).assertIsDisplayed()
         assertTrue(machine.stopwatch.value.laps.isEmpty())
     }
 
@@ -199,9 +231,12 @@ class StopwatchScreenRenderTest {
                 }
             }
         }
-        composeRule.awaitAnyText(str(R.string.stopwatch_start))
+        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.stopwatch_start)), timeoutMillis = 5_000)
 
-        composeRule.assertFollowingBarPinnedToBottom()
+        composeRule.onNodeWithTag("bar").assertIsDisplayed()
+        val gap = composeRule.onRoot().getBoundsInRoot().bottom -
+            composeRule.onNodeWithTag("bar").getBoundsInRoot().bottom
+        assertTrue("the bar must pin to the root bottom (gap=$gap)", gap < 8.dp)
     }
 
     /**
@@ -225,9 +260,11 @@ class StopwatchScreenRenderTest {
                 }
             }
         }
-        composeRule.awaitAnyText(str(R.string.stopwatch_start))
+        composeRule.waitUntilAtLeastOneExists(hasText(str(R.string.stopwatch_start)), timeoutMillis = 5_000)
 
-        composeRule.assertReadoutFitsInside200DpTargetWidth()
+        val box = composeRule.onNodeWithTag("stopwatch-200dp").getUnclippedBoundsInRoot()
+        assertEquals("the tab must be rendered in a 200 dp box", 200.dp, box.width)
+        assertTextFitsTheBox(box, composeRule.onNodeWithTag("stopwatch-elapsed", useUnmergedTree = true))
 
         // Record the lap the reference screen shows: the split and the delta
         // make the widest text the tab puts in a row.
@@ -235,8 +272,41 @@ class StopwatchScreenRenderTest {
         composeRule.runOnIdle { clock.nowMillis = 2_000 } // elapsed 1 s
         press(listOf(Key.DirectionDown, Key.DirectionCenter)) // focus Lap, lap it
         val lapText = "Lap 1 · 00:01.00 · +00:01.00"
-        composeRule.awaitAnyText(lapText)
+        composeRule.waitUntilAtLeastOneExists(hasText(lapText), timeoutMillis = 5_000)
 
-        composeRule.assertLapRowFitsInside200DpTargetWidth(lapText)
+        assertTextFitsTheBox(box, composeRule.onNodeWithText(lapText, useUnmergedTree = true))
+    }
+
+    /**
+     * The node's laid-out text must sit on one line, inside its own layout
+     * bounds and inside the 200 dp box: nothing wrapped, clipped or ellipsized.
+     * [TextLayoutResult] is fetched through the node's semantics rather than
+     * merely reading the node's (always-constrained) bounds, so an overflowing
+     * line is actually visible to the assertions.
+     */
+    private fun assertTextFitsTheBox(box: DpRect, node: SemanticsNodeInteraction) {
+        val layout = node.textLayoutResult()
+        val what = layout.layoutInput.text.text
+
+        assertEquals("$what wrapped to ${layout.lineCount} lines", 1, layout.lineCount)
+        assertFalse("$what was ellipsized", layout.isLineEllipsized(0))
+        assertFalse("$what was clipped after the first line", layout.didOverflowHeight)
+        val lineRight = layout.getLineRight(0)
+        assertTrue(
+            "$what draws to x=$lineRight beyond its ${layout.size.width}px layout",
+            lineRight <= layout.size.width + 1f,
+        )
+
+        val bounds = node.getUnclippedBoundsInRoot()
+        assertTrue("$what starts left of the box: $bounds vs $box", bounds.left >= box.left - 0.5.dp)
+        assertTrue("$what ends right of the box: $bounds vs $box", bounds.right <= box.right + 0.5.dp)
+    }
+
+    private fun SemanticsNodeInteraction.textLayoutResult(): TextLayoutResult {
+        val action = fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action
+        checkNotNull(action) { "the node has no text layout semantics" }
+        val results = mutableListOf<TextLayoutResult>()
+        action.invoke(results)
+        return results.single()
     }
 }

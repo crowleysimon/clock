@@ -12,9 +12,12 @@ import com.crowleysimon.clock.settings.ThemeMode
 import com.crowleysimon.clock.status.ClockStatusProvider
 import com.crowleysimon.clock.status.ClockStatusSnapshot
 import com.crowleysimon.clock.status.ClockStatusStore
+import com.crowleysimon.clock.testing.robots.AlarmsRobot
 import com.crowleysimon.clock.testing.robots.ClockAppRobot
-import com.crowleysimon.clock.testing.robots.ringing.RingingActivityRobot
-import com.crowleysimon.clock.testing.robots.theming.SettingsEffectsRobot
+import com.crowleysimon.clock.testing.robots.HomeRobot
+import com.crowleysimon.clock.testing.robots.RingingActivityRobot
+import com.crowleysimon.clock.testing.robots.SettingsRobot
+import com.crowleysimon.clock.testing.robots.TimerEntryRobot
 import com.crowleysimon.family.ui.status.FamilyStatusContract
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
@@ -52,15 +55,16 @@ class StatusAndSettingsEffectsFlowTest {
     @get:Rule(order = 1)
     val app = ClockAppRobot()
 
-    private val settingsRobot = SettingsEffectsRobot(app)
+    private val home = HomeRobot(app)
+    private val alarms = AlarmsRobot(app)
+    private val timerEntry = TimerEntryRobot(app)
+    private val settings = SettingsRobot(app)
 
     @Inject lateinit var machine: ClockStateMachine
 
     @Inject lateinit var dao: AlarmDao
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
-
-    private fun str(id: Int): String = context.getString(id)
 
     @Before
     fun setUp() {
@@ -94,86 +98,82 @@ class StatusAndSettingsEffectsFlowTest {
 
     @Test
     fun keypadAlarmAndTimerActionsDriveRealClockStatusProvider() {
-        settingsRobot.waitForIdle()
+        app.waitForIdle()
         assertNull("starts with empty status", queryStatus())
 
         // 1. Create a 07:00 alarm via keypad -> status exposes KIND_ALARM.
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms tab
-        assertTrue(settingsRobot.pumpUntil { settingsRobot.present(str(R.string.alarm_new_row)) })
-        settingsRobot.press(KeyEvent.KEYCODE_CALL) // New alarm, prefilled 07:00
-        assertTrue(settingsRobot.pumpUntil { settingsRobot.present(str(R.string.alarm_new_title)) && settingsRobot.present("07:00") })
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_CENTER) // Save
+        home.openAlarmsTab()
+        alarms.openNewEditor()
+        assertTrue(app.pumpUntil { alarms.isEditorTitleShown() && alarms.showsEditorTime("07:00") })
+        alarms.save()
 
         assertTrue(
             "saving alarm published KIND_ALARM to ClockStatusProvider",
-            settingsRobot.pumpUntil { queryStatus()?.kind == FamilyStatusContract.Clock.KIND_ALARM },
+            app.pumpUntil { queryStatus()?.kind == FamilyStatusContract.Clock.KIND_ALARM },
         )
         assertEquals("Alarm 07:00", queryStatus()?.text)
 
         // 2. Start a 2:00 timer via keypad -> timer takes priority over alarm.
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_LEFT) // Timers tab
-        assertTrue(settingsRobot.pumpUntil { settingsRobot.present(str(R.string.timer_new_row)) })
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_CENTER) // Timer entry
-        assertTrue(settingsRobot.pumpUntil { settingsRobot.present("0:00") })
-        listOf(2, 0, 0).forEach { settingsRobot.pressDigit(it) }
-        assertTrue(settingsRobot.present("2:00"))
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_CENTER) // Start
+        home.openTimersFromAlarms()
+        timerEntry.openViaNewRow()
+        timerEntry.typeDigits(2, 0, 0)
+        assertTrue(timerEntry.showsDuration("2:00"))
+        timerEntry.confirm()
 
         assertTrue(
             "starting timer overrode status with KIND_TIMER",
-            settingsRobot.pumpUntil { queryStatus()?.kind == FamilyStatusContract.Clock.KIND_TIMER },
+            app.pumpUntil { queryStatus()?.kind == FamilyStatusContract.Clock.KIND_TIMER },
         )
 
         // 3. Cancel the timer via UI confirm dialog -> falls back to alarm.
-        assertTrue(settingsRobot.pumpUntil { settingsRobot.present("Timer · ", substring = true) })
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_DOWN)
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue(settingsRobot.pumpUntil { settingsRobot.present(str(R.string.timer_cancel_title)) })
-        settingsRobot.clickText(str(R.string.timer_cancel_confirm))
-        settingsRobot.settle()
+        assertTrue(home.awaitTimerRow())
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        app.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue(home.awaitCancelTimerDialog())
+        home.confirmCancelTimer()
 
         assertTrue(
             "cancelling timer fell back to KIND_ALARM",
-            settingsRobot.pumpUntil { queryStatus()?.kind == FamilyStatusContract.Clock.KIND_ALARM },
+            app.pumpUntil { queryStatus()?.kind == FamilyStatusContract.Clock.KIND_ALARM },
         )
         assertEquals("Alarm 07:00", queryStatus()?.text)
 
         // 4. Disable the alarm via keypad -> status clears completely.
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms tab
-        assertTrue(settingsRobot.pumpUntil { settingsRobot.present("1 07:00", substring = true) })
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_CENTER) // Toggle off
+        alarms.openTab()
+        assertTrue(alarms.awaitRow("1 07:00", substring = true))
+        alarms.toggleFocused()
 
-        assertTrue("disabling the only alarm cleared status", settingsRobot.pumpUntil { queryStatus() == null })
+        assertTrue("disabling the only alarm cleared status", app.pumpUntil { queryStatus() == null })
     }
 
     // -- Settings effects & overrides ------------------------------------------
 
     @Test
     fun changingSnoozeLengthInSettingsDrivesRealRingingSnoozeSchedule() {
-        settingsRobot.openSettings()
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_DOWN) // row 2: Snooze length
-        assertTrue(settingsRobot.present("2 Snooze length: 5 minutes", substring = true))
+        settings.open()
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN) // row 2: Snooze length
+        assertTrue(settings.showsRow("2 Snooze length: 5 minutes"))
 
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_RIGHT) // 10 minutes
-        assertTrue(settingsRobot.pumpUntil { machine.snoozeMinutes.value == 10L })
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_RIGHT) // 15 minutes
-        assertTrue(settingsRobot.pumpUntil { machine.snoozeMinutes.value == 15L })
-        assertTrue(settingsRobot.present("2 Snooze length: 15 minutes", substring = true))
+        settings.stepFocusedNext() // 10 minutes
+        assertTrue(app.pumpUntil { machine.snoozeMinutes.value == 10L })
+        settings.stepFocusedNext() // 15 minutes
+        assertTrue(app.pumpUntil { machine.snoozeMinutes.value == 15L })
+        assertTrue(settings.showsRow("2 Snooze length: 15 minutes"))
 
-        settingsRobot.pressBackDispatcher()
-        assertTrue(settingsRobot.pumpUntil { settingsRobot.present(str(R.string.timer_new_row)) })
+        app.pressBack()
+        assertTrue(home.awaitTimersTab())
 
         // Ring an alarm and snooze via RingingActivity Call key.
         runBlocking { dao.upsert(AlarmEntity("morning", 7, 30, "DAILY", true, 0L, 0L)) }
         machine.ring("morning")
-        assertTrue(settingsRobot.pumpUntil { machine.ringing.value?.id == "morning" })
+        assertTrue(app.pumpUntil { machine.ringing.value?.id == "morning" })
 
         val before = System.currentTimeMillis()
         val face = RingingActivityRobot.launch()
         face.dispatchKey(KeyEvent.KEYCODE_CALL)
 
-        assertTrue("ring cleared on snooze", settingsRobot.pumpUntil { machine.ringing.value == null })
-        assertTrue("ringing face finished", settingsRobot.pumpUntil { face.isFinishing })
+        assertTrue("ring cleared on snooze", app.pumpUntil { machine.ringing.value == null })
+        assertTrue("ringing face finished", app.pumpUntil { face.isFinishing })
 
         val snoozedAt = shadowOf(context.getSystemService(AlarmManager::class.java))
             .scheduledAlarms
@@ -189,81 +189,80 @@ class StatusAndSettingsEffectsFlowTest {
 
     @Test
     fun followFamilyRowAppearsOnLocalOverrideAndClearsThemeAndHintOverrides() {
-        settingsRobot.openSettings()
+        settings.open()
         assertFalse(
             "Follow family is hidden when no local override exists",
-            settingsRobot.present(str(R.string.settings_follow_family), substring = true),
+            settings.isFollowFamilyVisible(),
         )
         assertFalse(machine.hasAppearanceOverride.value)
 
         // Override Theme: Auto -> Light (row 1 is focused on entry).
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue("Theme became Light", settingsRobot.pumpUntil { machine.themeMode.value == ThemeMode.LIGHT })
-        assertTrue("hasAppearanceOverride became true", settingsRobot.pumpUntil { machine.hasAppearanceOverride.value })
+        settings.stepFocusedNext()
+        assertTrue("Theme became Light", app.pumpUntil { machine.themeMode.value == ThemeMode.LIGHT })
+        assertTrue("hasAppearanceOverride became true", app.pumpUntil { machine.hasAppearanceOverride.value })
         // Wrap Up from row 1 to scroll the new row 8 into the viewport.
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_UP)
+        app.press(KeyEvent.KEYCODE_DPAD_UP)
         assertTrue(
             "Follow family row appeared",
-            settingsRobot.pumpUntil { settingsRobot.present("8 ${str(R.string.settings_follow_family)}") },
+            settings.awaitFollowFamilyRow("8 ${app.string(R.string.settings_follow_family)}"),
         )
 
         // Also override Hint bar: Default -> Compact via digit 6 + Right.
-        settingsRobot.pressDigit(6)
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue("Hint bar became Compact", settingsRobot.pumpUntil { machine.hintBarStyle.value == HintBarStyle.COMPACT })
+        settings.selectRow(6)
+        settings.stepFocusedNext()
+        assertTrue("Hint bar became Compact", app.pumpUntil { machine.hintBarStyle.value == HintBarStyle.COMPACT })
 
         // Activate row 8 (Follow family) via digit 8.
-        settingsRobot.pressDigit(8)
+        settings.selectRow(8)
 
-        assertTrue("Theme reverted to System", settingsRobot.pumpUntil { machine.themeMode.value == ThemeMode.SYSTEM })
-        assertTrue("Hint bar reverted to Default", settingsRobot.pumpUntil { machine.hintBarStyle.value == HintBarStyle.DEFAULT })
-        assertTrue("override flag cleared", settingsRobot.pumpUntil { !machine.hasAppearanceOverride.value })
+        assertTrue("Theme reverted to System", app.pumpUntil { machine.themeMode.value == ThemeMode.SYSTEM })
+        assertTrue("Hint bar reverted to Default", app.pumpUntil { machine.hintBarStyle.value == HintBarStyle.DEFAULT })
+        assertTrue("override flag cleared", app.pumpUntil { !machine.hasAppearanceOverride.value })
         assertTrue(
             "Follow family row disappeared again",
-            settingsRobot.pumpUntil { !settingsRobot.present(str(R.string.settings_follow_family), substring = true) },
+            settings.awaitFollowFamilyHidden(),
         )
     }
 
     @Test
     fun themeSettingCyclesAndWrapsBothDirectionsThroughSettingsScreen() {
-        settingsRobot.openSettings()
+        settings.open()
         assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
-        assertTrue(settingsRobot.present("1 Theme: Auto", substring = true))
+        assertTrue(settings.showsRow("1 Theme: Auto"))
 
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Auto -> Light
-        assertTrue(settingsRobot.pumpUntil { machine.themeMode.value == ThemeMode.LIGHT })
-        assertTrue(settingsRobot.present("1 Theme: Light", substring = true))
+        settings.stepFocusedNext() // Auto -> Light
+        assertTrue(app.pumpUntil { machine.themeMode.value == ThemeMode.LIGHT })
+        assertTrue(settings.showsRow("1 Theme: Light"))
 
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Light -> Dark
-        assertTrue(settingsRobot.pumpUntil { machine.themeMode.value == ThemeMode.DARK })
-        assertTrue(settingsRobot.present("1 Theme: Dark", substring = true))
+        settings.stepFocusedNext() // Light -> Dark
+        assertTrue(app.pumpUntil { machine.themeMode.value == ThemeMode.DARK })
+        assertTrue(settings.showsRow("1 Theme: Dark"))
 
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Dark -> Auto (wrap)
-        assertTrue(settingsRobot.pumpUntil { machine.themeMode.value == ThemeMode.SYSTEM })
-        assertTrue(settingsRobot.present("1 Theme: Auto", substring = true))
+        settings.stepFocusedNext() // Dark -> Auto (wrap)
+        assertTrue(app.pumpUntil { machine.themeMode.value == ThemeMode.SYSTEM })
+        assertTrue(settings.showsRow("1 Theme: Auto"))
 
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_LEFT) // Auto -> Dark (wrap backward)
-        assertTrue(settingsRobot.pumpUntil { machine.themeMode.value == ThemeMode.DARK })
-        assertTrue(settingsRobot.present("1 Theme: Dark", substring = true))
+        settings.stepFocusedPrevious() // Auto -> Dark (wrap backward)
+        assertTrue(app.pumpUntil { machine.themeMode.value == ThemeMode.DARK })
+        assertTrue(settings.showsRow("1 Theme: Dark"))
     }
 
     @Test
     @Config(qualifiers = "w360dp-h800dp")
     fun okAndAdjustHintTapStepAdjustableSettingsRows() {
-        settingsRobot.openSettings()
+        settings.open()
         assertEquals(ThemeMode.SYSTEM, machine.themeMode.value)
 
         // OK on adjustable Theme row steps forward: Auto -> Light.
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue(settingsRobot.pumpUntil { machine.themeMode.value == ThemeMode.LIGHT })
+        settings.activateFocused()
+        assertTrue(app.pumpUntil { machine.themeMode.value == ThemeMode.LIGHT })
 
         // Move to Snooze length (row 2): OK steps 5 -> 10, Hint tap steps 10 -> 15.
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_DOWN)
-        settingsRobot.press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue(settingsRobot.pumpUntil { machine.snoozeMinutes.value == 10L })
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        settings.activateFocused()
+        assertTrue(app.pumpUntil { machine.snoozeMinutes.value == 10L })
 
-        settingsRobot.clickText(str(R.string.hint_adjust))
-        settingsRobot.settle()
-        assertTrue("tapping Adjust hint stepped snooze to 15m", settingsRobot.pumpUntil { machine.snoozeMinutes.value == 15L })
+        settings.tapAdjustHint()
+        assertTrue("tapping Adjust hint stepped snooze to 15m", app.pumpUntil { machine.snoozeMinutes.value == 15L })
     }
 }

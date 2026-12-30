@@ -1,20 +1,17 @@
 package com.crowleysimon.clock
 
-import android.content.Context
 import android.view.KeyEvent
-import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.alarm.Repeat
 import com.crowleysimon.clock.data.AlarmDao
 import com.crowleysimon.clock.data.AlarmEntity
 import com.crowleysimon.clock.data.AlarmRepository
 import com.crowleysimon.clock.service.ClockStateMachine
+import com.crowleysimon.clock.testing.robots.AlarmsRobot
 import com.crowleysimon.clock.testing.robots.ClockAppRobot
-import com.crowleysimon.clock.testing.robots.timeractivity.TimerActivityRobot
-import com.crowleysimon.clock.testing.robots.timeractivity.activeTab
-import com.crowleysimon.clock.testing.robots.timeractivity.currentScreen
-import com.crowleysimon.clock.testing.robots.timeractivity.pressBackDispatcher
-import com.crowleysimon.clock.testing.robots.timeractivity.recreateActivity
-import com.crowleysimon.clock.testing.robots.timeractivity.seedAlarms
+import com.crowleysimon.clock.testing.robots.HomeRobot
+import com.crowleysimon.clock.testing.robots.SettingsRobot
+import com.crowleysimon.clock.testing.robots.StopwatchRobot
+import com.crowleysimon.clock.testing.robots.TimerEntryRobot
 import com.crowleysimon.clock.ui.nav.HomeTab
 import com.crowleysimon.clock.ui.nav.Screen
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -45,19 +42,19 @@ class NavigationAndRecreationFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val app = ClockAppRobot()
+    val app = ClockAppRobot(defaultTimeoutMillis = 10_000)
+
+    private val home = HomeRobot(app)
+    private val alarms = AlarmsRobot(app)
+    private val timerEntry = TimerEntryRobot(app)
+    private val stopwatch = StopwatchRobot(app)
+    private val settings = SettingsRobot(app)
 
     @Inject lateinit var dao: AlarmDao
 
     @Inject lateinit var repository: AlarmRepository
 
     @Inject lateinit var machine: ClockStateMachine
-
-    private val clock = TimerActivityRobot(app, defaultTimeoutMillis = 10_000)
-
-    private val context: Context get() = ApplicationProvider.getApplicationContext()
-
-    private fun str(id: Int): String = context.getString(id)
 
     @Before
     fun setUp() {
@@ -76,229 +73,211 @@ class NavigationAndRecreationFlowTest {
 
     @Test
     fun backDispatcherUnwindsSettingsAndLicencesBackToOriginTab() {
-        clock.waitForIdle()
-        // Move to Stopwatch tab before opening Settings.
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(clock.pumpUntil { clock.present(str(R.string.alarm_new_row)) })
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(clock.pumpUntil { clock.present(str(R.string.stopwatch_start)) })
+        stopwatch.open(checkAlarmsTab = true)
 
-        clock.press(KeyEvent.KEYCODE_STAR)
-        assertTrue("Settings opened", clock.pumpUntil { clock.present("Snooze length", substring = true) })
+        settings.open()
 
-        clock.press(clock.digit(7)) // Licences
-        assertTrue("Licences opened", clock.pumpUntil { clock.present("Dagger/Hilt", substring = true) })
+        settings.selectRow(7) // Licences
+        assertTrue("Licences opened", settings.awaitLicenceEntry("Dagger/Hilt"))
 
-        clock.pressBackDispatcher()
-        assertTrue("first Back returned to Settings", clock.pumpUntil { clock.present("Snooze length", substring = true) })
-        assertFalse("Licences is gone", clock.present("Dagger/Hilt", substring = true))
+        app.pressBack()
+        assertTrue("first Back returned to Settings", settings.awaitOpen())
+        assertFalse("Licences is gone", settings.showsLicenceEntry("Dagger/Hilt"))
 
-        clock.pressBackDispatcher()
-        assertTrue("second Back returned to Stopwatch tab", clock.pumpUntil { clock.present(str(R.string.stopwatch_start)) })
-        assertEquals(HomeTab.STOPWATCH, clock.activeTab)
-        assertEquals(Screen.Home, clock.currentScreen)
+        app.pressBack()
+        assertTrue("second Back returned to Stopwatch tab", stopwatch.awaitStartShown())
+        assertEquals(HomeTab.STOPWATCH, app.activeTab)
+        assertEquals(Screen.Home, app.currentScreen)
     }
 
     @Test
     fun backDispatcherUnwindsAlarmEditAndMoreBackToAlarmsTab() {
-        clock.seedAlarms(dao, alarm("dawn", 6, 30, repeat = Repeat.WEEKDAYS.name))
-        clock.waitForIdle()
+        alarms.seed(dao, alarm("dawn", 6, 30, repeat = Repeat.WEEKDAYS.name))
 
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue("seeded alarm loaded", clock.pumpUntil { clock.present("1 06:30 Weekdays ✓") })
+        alarms.openTab()
+        assertTrue("seeded alarm loaded", alarms.awaitRow("1 06:30 Weekdays ✓"))
 
-        clock.press(KeyEvent.KEYCODE_STAR)
-        assertTrue("Alarm options opened", clock.pumpUntil { clock.present(str(R.string.alarm_options_title)) })
+        alarms.openMoreMenu()
+        assertTrue("Alarm options opened", alarms.awaitMoreMenuOpen())
 
-        clock.press(KeyEvent.KEYCODE_DPAD_CENTER) // Edit
-        assertTrue("Edit alarm opened", clock.pumpUntil { clock.present(str(R.string.alarm_edit_title)) && clock.present("06:30") })
+        alarms.openEditFromMore()
+        assertTrue("Edit alarm opened", app.pumpUntil { alarms.isEditorTitleShown() && alarms.showsEditorTime("06:30") })
 
-        clock.pressBackDispatcher()
-        assertTrue("Back popped Edit to Alarm options", clock.pumpUntil { clock.present(str(R.string.alarm_options_title)) })
+        app.pressBack()
+        assertTrue("Back popped Edit to Alarm options", alarms.awaitMoreMenuOpen())
 
-        clock.pressBackDispatcher()
-        assertTrue("Back popped Alarm options to Alarms tab", clock.pumpUntil { clock.present("1 06:30 Weekdays ✓") })
-        assertEquals(Screen.Home, clock.currentScreen)
-        assertEquals(HomeTab.ALARMS, clock.activeTab)
+        app.pressBack()
+        assertTrue("Back popped Alarm options to Alarms tab", alarms.awaitRow("1 06:30 Weekdays ✓"))
+        assertEquals(Screen.Home, app.currentScreen)
+        assertEquals(HomeTab.ALARMS, app.activeTab)
     }
 
     // -- Activity recreation (config change) -----------------------------------
 
     @Test
     fun activeTabSurvivesActivityRecreation() {
-        clock.waitForIdle()
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms
-        assertTrue(clock.pumpUntil { clock.present(str(R.string.alarm_new_row)) })
+        app.waitForIdle()
+        home.openAlarmsTab()
 
-        clock.recreateActivity()
-        assertTrue("Alarms tab survived recreation", clock.pumpUntil { clock.present(str(R.string.alarm_new_row)) })
-        assertEquals(HomeTab.ALARMS, clock.activeTab)
+        app.recreate()
+        assertTrue("Alarms tab survived recreation", home.awaitAlarmsTab())
+        assertEquals(HomeTab.ALARMS, app.activeTab)
 
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Stopwatch
-        assertTrue(clock.pumpUntil { clock.present(str(R.string.stopwatch_start)) })
+        app.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Stopwatch
+        assertTrue(stopwatch.awaitStartShown())
 
-        clock.recreateActivity()
-        assertTrue("Stopwatch tab survived recreation", clock.pumpUntil { clock.present(str(R.string.stopwatch_start)) })
-        assertEquals(HomeTab.STOPWATCH, clock.activeTab)
+        app.recreate()
+        assertTrue("Stopwatch tab survived recreation", stopwatch.awaitStartShown())
+        assertEquals(HomeTab.STOPWATCH, app.activeTab)
     }
 
     @Test
     fun deepSettingsBackStackSurvivesRecreationAndUnwindsCleanly() {
-        clock.waitForIdle()
-        clock.press(KeyEvent.KEYCODE_STAR)
-        assertTrue(clock.pumpUntil { clock.present("Snooze length", substring = true) })
-        clock.press(clock.digit(7)) // Licences
-        assertTrue(clock.pumpUntil { clock.present("Dagger/Hilt", substring = true) })
+        settings.open()
+        settings.selectRow(7) // Licences
+        assertTrue(settings.awaitLicenceEntry("Dagger/Hilt"))
 
-        clock.recreateActivity()
+        app.recreate()
 
-        assertTrue("Licences survived recreation", clock.pumpUntil { clock.present("Dagger/Hilt", substring = true) })
-        assertEquals(Screen.Licences, clock.currentScreen)
+        assertTrue("Licences survived recreation", settings.awaitLicenceEntry("Dagger/Hilt"))
+        assertEquals(Screen.Licences, app.currentScreen)
 
-        clock.pressBackDispatcher()
-        assertTrue("Back after recreation reaches Settings", clock.pumpUntil { clock.present("Snooze length", substring = true) })
-        assertEquals(Screen.Settings, clock.currentScreen)
+        app.pressBack()
+        assertTrue("Back after recreation reaches Settings", settings.awaitOpen())
+        assertEquals(Screen.Settings, app.currentScreen)
 
-        clock.pressBackDispatcher()
-        assertTrue("second Back reaches Home Timers", clock.pumpUntil { clock.present(str(R.string.timer_new_row)) })
-        assertEquals(Screen.Home, clock.currentScreen)
+        app.pressBack()
+        assertTrue("second Back reaches Home Timers", home.awaitTimersTab())
+        assertEquals(Screen.Home, app.currentScreen)
     }
 
     @Test
     fun editingExistingAlarmPreservesChangesAcrossRecreationAndSavesToRoom() {
-        clock.seedAlarms(dao, alarm("work", 6, 30, repeat = Repeat.WEEKDAYS.name))
-        clock.waitForIdle()
+        alarms.seed(dao, alarm("work", 6, 30, repeat = Repeat.WEEKDAYS.name))
 
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(clock.pumpUntil { clock.present("1 06:30 Weekdays ✓") })
+        alarms.openTab()
+        assertTrue(alarms.awaitRow("1 06:30 Weekdays ✓"))
 
-        clock.press(KeyEvent.KEYCODE_STAR)
-        assertTrue(clock.pumpUntil { clock.present(str(R.string.alarm_options_title)) })
-        clock.press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue(clock.pumpUntil { clock.present(str(R.string.alarm_edit_title)) && clock.present("06:30") })
+        alarms.openMoreMenu()
+        assertTrue(alarms.awaitMoreMenuOpen())
+        alarms.openEditFromMore()
+        assertTrue(app.pumpUntil { alarms.isEditorTitleShown() && alarms.showsEditorTime("06:30") })
 
         // Replace stored 06:30 with 08:15 and cycle repeat Weekdays -> Weekends.
-        clock.press(KeyEvent.KEYCODE_BACK)
-        assertTrue("seed cleared", clock.pumpUntil { clock.present("0:00") })
-        listOf(0, 8, 1, 5).forEach { clock.press(clock.digit(it)) }
-        assertTrue("08:15 typed", clock.present("08:15"))
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Weekdays -> Weekends
-        assertTrue("repeat moved to Weekends", clock.pumpUntil { clock.present(str(R.string.repeat_weekends)) })
+        alarms.typeTime(0, 8, 1, 5)
+        assertTrue("08:15 typed", alarms.showsEditorTime("08:15"))
+        alarms.cycleRepeatNext() // Weekdays -> Weekends
+        assertTrue("repeat moved to Weekends", alarms.awaitRepeat(app.string(R.string.repeat_weekends)))
 
-        clock.recreateActivity()
+        app.recreate()
 
-        assertTrue("edited time survived recreation", clock.pumpUntil { clock.present("08:15") })
-        assertTrue("edited repeat survived recreation", clock.pumpUntil { clock.present(str(R.string.repeat_weekends)) })
+        assertTrue("edited time survived recreation", alarms.awaitEditorTime("08:15"))
+        assertTrue("edited repeat survived recreation", alarms.awaitRepeat(app.string(R.string.repeat_weekends)))
 
         // Save after recreation and verify real Room + unwind to Alarms tab.
-        clock.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        alarms.save()
         assertTrue(
             "saved edit reached Room",
-            clock.pumpUntil {
+            app.pumpUntil {
                 val saved = runBlocking { repository.findById("work") }
                 saved?.hour == 8 && saved.minute == 15 && saved.repeat == Repeat.WEEKENDS.name
             },
         )
-        assertTrue("popped back to Alarm options", clock.pumpUntil { clock.present(str(R.string.alarm_options_title)) })
+        assertTrue("popped back to Alarm options", alarms.awaitMoreMenuOpen())
 
-        clock.pressBackDispatcher()
-        assertTrue("Alarms tab reflects updated row", clock.pumpUntil { clock.present("1 08:15 Weekends ✓") })
+        app.pressBack()
+        assertTrue("Alarms tab reflects updated row", alarms.awaitRow("1 08:15 Weekends ✓"))
     }
 
     @Test
     fun timerEntryDigitsSurviveRecreationAndOkStartsRealTimer() {
-        clock.waitForIdle()
-        clock.press(KeyEvent.KEYCODE_CALL)
-        assertTrue(clock.pumpUntil { clock.present("0:00") })
+        app.waitForIdle()
+        timerEntry.openViaCall()
 
-        listOf(1, 2, 5).forEach { clock.press(clock.digit(it)) } // 1:25 = 85s
-        assertTrue("125 grouped as 1:25", clock.present("1:25"))
+        timerEntry.typeDigits(1, 2, 5) // 1:25 = 85s
+        assertTrue("125 grouped as 1:25", timerEntry.showsDuration("1:25"))
 
-        clock.recreateActivity()
+        app.recreate()
 
-        assertTrue("typed duration survived recreation", clock.pumpUntil { clock.present("1:25") })
-        assertEquals(Screen.TimerEntry, clock.currentScreen)
+        assertTrue("typed duration survived recreation", timerEntry.awaitDuration("1:25"))
+        assertEquals(Screen.TimerEntry, app.currentScreen)
 
-        clock.press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue("timer started in real machine", clock.pumpUntil { machine.timers.value.size == 1 })
+        timerEntry.confirm()
+        assertTrue("timer started in real machine", app.pumpUntil { machine.timers.value.size == 1 })
         assertEquals(85_000L, machine.timers.value.single().durationMs)
-        assertTrue("returned to Timers tab", clock.pumpUntil { clock.present("Timer · ", substring = true) })
+        assertTrue("returned to Timers tab", home.awaitTimerRow())
     }
 
     // -- focus memory & clamping -----------------------------------------------
 
     @Test
     fun alarmsTabFocusMemorySurvivesTabRoundTripAndClampsAfterDeletingLastAlarm() {
-        clock.seedAlarms(
+        alarms.seed(
             dao,
             alarm("a1", 6, 0),
             alarm("a2", 8, 0),
             alarm("a3", 12, 0),
         )
-        clock.waitForIdle()
 
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(clock.pumpUntil { clock.present("1 06:00 Daily ✓") && clock.present("3 12:00 Daily ✓") })
+        alarms.openTab()
+        assertTrue(app.pumpUntil { alarms.hasRow("1 06:00 Daily ✓") && alarms.hasRow("3 12:00 Daily ✓") })
 
         // Move focus from first alarm (06:00) down twice to third alarm (12:00).
-        clock.press(KeyEvent.KEYCODE_DPAD_DOWN)
-        clock.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN)
 
         // Leave to Stopwatch and return to Alarms.
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(clock.pumpUntil { clock.present(str(R.string.stopwatch_start)) })
-        clock.press(KeyEvent.KEYCODE_DPAD_LEFT)
-        assertTrue(clock.pumpUntil { clock.present("3 12:00 Daily ✓") })
+        app.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue(stopwatch.awaitStartShown())
+        app.press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertTrue(alarms.awaitRow("3 12:00 Daily ✓"))
 
         // `*` must open More for the remembered 12:00 alarm.
-        clock.press(KeyEvent.KEYCODE_STAR)
+        alarms.openMoreMenu()
         assertTrue(
             "More opened for remembered 12:00 alarm",
-            clock.pumpUntil { clock.present(str(R.string.alarm_options_title)) && clock.present("12:00", substring = true) },
+            app.pumpUntil { alarms.isMoreMenuOpen() && alarms.showsMoreSubtitle("12:00") },
         )
 
         // Delete 12:00 and return to Alarms tab.
-        clock.press(clock.digit(2)) // Delete
-        assertTrue(clock.pumpUntil { clock.present(str(R.string.alarm_delete_title)) })
-        clock.clickText(str(R.string.alarm_delete_confirm))
-        clock.settle()
+        alarms.requestDeleteByDigit()
+        assertTrue(alarms.awaitDeleteDialog())
+        alarms.confirmDelete()
 
-        assertTrue("a3 deleted from Room", clock.pumpUntil { runBlocking { repository.findById("a3") } == null })
+        assertTrue("a3 deleted from Room", app.pumpUntil { runBlocking { repository.findById("a3") } == null })
         assertTrue(
             "returned to Alarms tab with a3 removed from UI",
-            clock.pumpUntil { clock.present("2 08:00 Daily ✓") && !clock.present("3 12:00 Daily ✓") },
+            app.pumpUntil { alarms.hasRow("2 08:00 Daily ✓") && !alarms.hasRow("3 12:00 Daily ✓") },
         )
-        clock.settle()
+        app.settle()
         assertNull(runBlocking { repository.findById("a3") })
 
         // Focus must clamp to the new last alarm (08:00), verified via `*`.
-        clock.press(KeyEvent.KEYCODE_STAR)
+        alarms.openMoreMenu()
         assertTrue(
             "clamped focus now targets 08:00",
-            clock.pumpUntil { clock.present(str(R.string.alarm_options_title)) && clock.present("08:00", substring = true) },
+            app.pumpUntil { alarms.isMoreMenuOpen() && alarms.showsMoreSubtitle("08:00") },
         )
     }
 
     @Test
     fun alarmsTabLeadingNewAlarmRowOpensSettingsOnStarAndEditorOnOk() {
-        clock.seedAlarms(dao, alarm("a1", 6, 0))
-        clock.waitForIdle()
+        alarms.seed(dao, alarm("a1", 6, 0))
 
-        clock.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(clock.pumpUntil { clock.present("1 06:00 Daily ✓") })
+        alarms.openTab()
+        assertTrue(alarms.awaitRow("1 06:00 Daily ✓"))
 
         // Move up from first alarm onto the leading "New alarm" row.
-        clock.press(KeyEvent.KEYCODE_DPAD_UP)
-        assertTrue("hint bar switches to Settings on New alarm row", clock.pumpUntil { clock.present(str(R.string.hint_settings)) })
+        app.press(KeyEvent.KEYCODE_DPAD_UP)
+        assertTrue("hint bar switches to Settings on New alarm row", home.awaitSettingsHint())
 
         // `*` on the New alarm row delegates to Home's Settings, not AlarmMore.
-        clock.press(KeyEvent.KEYCODE_STAR)
-        assertTrue("Settings opened", clock.pumpUntil { clock.present("Snooze length", substring = true) })
-        clock.pressBackDispatcher()
-        assertTrue("returned to Alarms tab", clock.pumpUntil { clock.present("1 06:00 Daily ✓") })
+        settings.open()
+        app.pressBack()
+        assertTrue("returned to Alarms tab", alarms.awaitRow("1 06:00 Daily ✓"))
 
         // Focus is still on the leading New alarm row; OK pushes New alarm editor.
-        clock.press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue("New alarm editor opened", clock.pumpUntil { clock.present(str(R.string.alarm_new_title)) && clock.present("07:00") })
+        app.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue("New alarm editor opened", app.pumpUntil { alarms.isEditorTitleShown() && alarms.showsEditorTime("07:00") })
     }
 }

@@ -1,19 +1,22 @@
 package com.crowleysimon.clock
 
+import android.os.Looper
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import com.crowleysimon.clock.service.ClockStateMachine
-import com.crowleysimon.clock.testing.robots.ClockAppRobot
-import com.crowleysimon.clock.testing.robots.ringing.ForegroundRingingRobot
 import com.crowleysimon.clock.ui.screens.ringing.RingingActivity
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
+import java.time.Duration
 import javax.inject.Inject
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 /**
  * When the app is open and a timer runs out, the ringing face must pop over
@@ -30,9 +33,7 @@ class ForegroundRingingTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val app = ClockAppRobot()
-
-    private val ringing = ForegroundRingingRobot(app)
+    val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Inject
     lateinit var machine: ClockStateMachine
@@ -44,16 +45,20 @@ class ForegroundRingingTest {
 
     @Test
     fun aTimerEndingWhileTheAppIsOpenStartsTheRingingFace() {
-        ringing.waitForIdle()
+        composeRule.waitForIdle()
 
         // A 50 ms timer ends within the machine's first ticks (1 Hz).
-        ringing.startTimerOnUiThread { machine.startTimer(durationMs = 50) }
-        ringing.awaitRinging { machine.ringing.value != null }
+        composeRule.runOnUiThread { machine.startTimer(durationMs = 50) }
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            ShadowLooper.idleMainLooper()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+            machine.ringing.value != null
+        }
 
-        val started = ringing.nextStartedActivity()
+        val started = shadowOf(composeRule.activity).nextStartedActivity
         org.junit.Assert.assertEquals(
             RingingActivity::class.java.name,
-            started!!.component?.className,
+            started.component?.className,
         )
     }
 }

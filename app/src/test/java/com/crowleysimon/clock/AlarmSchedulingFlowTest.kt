@@ -13,8 +13,9 @@ import com.crowleysimon.clock.data.AlarmRepository
 import com.crowleysimon.clock.service.AlarmScheduler
 import com.crowleysimon.clock.service.ClockService
 import com.crowleysimon.clock.service.ClockStateMachine
+import com.crowleysimon.clock.testing.robots.AlarmsRobot
 import com.crowleysimon.clock.testing.robots.ClockAppRobot
-import com.crowleysimon.clock.testing.robots.alarmactivity.AlarmSchedulingRobot
+import com.crowleysimon.clock.testing.robots.SettingsRobot
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
@@ -62,9 +63,10 @@ class AlarmSchedulingFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val app = ClockAppRobot()
+    val app = ClockAppRobot(defaultSettleFrames = 1)
 
-    private val alarmScreen = AlarmSchedulingRobot(app)
+    private val alarms = AlarmsRobot(app)
+    private val settings = SettingsRobot(app)
 
     @Inject lateinit var dao: AlarmDao
 
@@ -85,7 +87,7 @@ class AlarmSchedulingFlowTest {
     private fun onceRow(hour: Int, minute: Int, position: Int = 1): String {
         val now = clock.instant().atZone(clock.zone)
         val day = if (now.toLocalTime().isBefore(LocalTime.of(hour, minute))) "Today" else "Tomorrow"
-        return "$position %02d:%02d $day · %s ✓".format(hour, minute, alarmScreen.string(R.string.repeat_once))
+        return "$position %02d:%02d $day · %s ✓".format(hour, minute, app.string(R.string.repeat_once))
     }
 
     // -- the platform boundary -------------------------------------------------
@@ -105,8 +107,6 @@ class AlarmSchedulingFlowTest {
     private fun at(triggerAtTime: Long): ZonedDateTime =
         ZonedDateTime.ofInstant(Instant.ofEpochMilli(triggerAtTime), clock.zone)
 
-    private fun clockMillisAsDate() = at(clock.millis()).toLocalDate()
-
     /** Asserts the armed fire lands on exactly [hour]:[minute] and is still ahead. */
     private fun assertFiresAt(hour: Int, minute: Int, triggerAtTime: Long) {
         val whenAt = at(triggerAtTime)
@@ -117,20 +117,8 @@ class AlarmSchedulingFlowTest {
 
     // -- fixtures --------------------------------------------------------------
 
-    private fun seed(vararg alarms: AlarmEntity) {
-        runBlocking { alarms.forEach { dao.upsert(it) } }
-        alarmScreen.waitForIdle()
-        // The alarms tab is Home's second tab; get there the way the user does.
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        // Wait for the rows to actually list: an OK dispatched into a list that
-        // has not rendered yet is swallowed, which is a harness race and not a
-        // behaviour worth asserting.
-        val first = alarms.minBy { it.hour * 60 + it.minute }
-        assertTrue(
-            "the seeded rows are listed",
-            alarmScreen.pumpUntil { alarmScreen.shows("${first.hour.toString().padStart(2, '0')}:${first.minute.toString().padStart(2, '0')}", substring = true) },
-        )
-        alarmScreen.settle()
+    private fun seed(vararg entities: AlarmEntity) {
+        alarms.openSeededTab(dao, *entities)
     }
 
     private fun alarm(
@@ -150,19 +138,19 @@ class AlarmSchedulingFlowTest {
      * seeds it disabled and lets this one OK enable it.
      */
     private fun armFocusedRow(id: String) {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        alarms.toggleFocused()
         assertTrue(
             "OK on the focused row armed $id",
-            alarmScreen.pumpUntil { fireFor(id) != null },
+            app.pumpUntil { fireFor(id) != null },
         )
-        alarmScreen.settle()
+        app.settle(frames = 10)
     }
 
     /** Waits for the persisted `enabled` flag, which lands on the machine scope. */
     private fun awaitEnabled(id: String, enabled: Boolean) {
         assertTrue(
             "$id's enabled flag reached $enabled in real Room",
-            alarmScreen.pumpUntil { runBlocking { repository.findById(id)?.enabled } == enabled },
+            app.pumpUntil { runBlocking { repository.findById(id)?.enabled } == enabled },
         )
     }
 
@@ -170,20 +158,20 @@ class AlarmSchedulingFlowTest {
 
     @Test
     fun savingANewAlarmThroughTheKeypadArmsARealAlarmManagerFire() {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms tab
-        alarmScreen.press(KeyEvent.KEYCODE_CALL) // new-alarm editor, prefilled 07:00
+        alarms.openTab()
+        alarms.openNewEditor()
 
-        assertTrue("the editor opened on the 07:00 default", alarmScreen.shows("07:00"))
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // save
+        assertTrue("the editor opened on the 07:00 default", alarms.showsEditorTime("07:00"))
+        alarms.save()
 
         var id: String? = null
-        assertTrue("saving persisted and armed exactly one alarm", alarmScreen.pumpUntil {
+        assertTrue("saving persisted and armed exactly one alarm", app.pumpUntil {
             val saved = runBlocking { repository.snapshot() }.singleOrNull()
             id = saved?.id
             saved != null && fireFor(checkNotNull(saved.id)) != null
         })
         val savedId = checkNotNull(id)
-        assertTrue("the saved alarm is listed", alarmScreen.pumpUntil { alarmScreen.shows(onceRow(7, 0)) })
+        assertTrue("the saved alarm is listed", alarms.awaitRow(onceRow(7, 0)))
 
         val fire = fireFor(savedId)
         assertNotNull("saving an alarm must arm a real AlarmManager fire", fire)
@@ -207,15 +195,15 @@ class AlarmSchedulingFlowTest {
 
     @Test
     fun theEditorDigitsDecideWhichTimeIsArmed() {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        alarmScreen.press(KeyEvent.KEYCODE_CALL)
+        alarms.openTab()
+        alarms.openNewEditor()
         // Microwave entry: four digits, last two are the minutes.
-        alarmScreen.typeTime(0, 6, 4, 5)
-        assertTrue("0645 reads as 06:45", alarmScreen.shows("06:45"))
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        alarms.typeTime(0, 6, 4, 5)
+        assertTrue("0645 reads as 06:45", alarms.showsEditorTime("06:45"))
+        alarms.save()
         assertTrue(
             "the edited alarm must be persisted and armed",
-            alarmScreen.pumpUntil {
+            app.pumpUntil {
                 val id = runBlocking { repository.snapshot().singleOrNull()?.id }
                 id != null && fireFor(id) != null
             },
@@ -235,52 +223,51 @@ class AlarmSchedulingFlowTest {
      */
     @Test
     fun reopeningNewAlarmAfterSavingStartsFromTheDefaultsAgain() {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms tab
-        alarmScreen.press(KeyEvent.KEYCODE_CALL) // New alarm, prefilled 07:00
-        assertTrue("the first editor opened on the 07:00 default", alarmScreen.pumpUntil { alarmScreen.shows("07:00") })
+        alarms.openTab()
+        alarms.openNewEditor()
+        assertTrue("the first editor opened on the 07:00 default", alarms.awaitEditorTime("07:00"))
 
         // Type 0:05 over the seeded 07:00 (the first digit replaces the seed)
         // and move the repeat off Once, so a restored visit would show both.
-        alarmScreen.press(alarmScreen.digitKey(0))
-        alarmScreen.press(alarmScreen.digitKey(0))
-        alarmScreen.press(alarmScreen.digitKey(5))
-        assertTrue("005 reads as 0:05", alarmScreen.shows("0:05"))
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Once → Daily
-        assertTrue("the repeat moved to Daily", alarmScreen.pumpUntil { alarmScreen.shows("Daily") })
+        app.press(app.digitKey(0))
+        app.press(app.digitKey(0))
+        app.press(app.digitKey(5))
+        assertTrue("005 reads as 0:05", alarms.showsEditorTime("0:05"))
+        alarms.cycleRepeatNext() // Once → Daily
+        assertTrue("the repeat moved to Daily", alarms.awaitRepeat("Daily"))
 
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // save and pop
-        assertTrue("the saved alarm is listed", alarmScreen.pumpUntil { alarmScreen.shows("1 00:05", substring = true) })
+        alarms.save()
+        assertTrue("the saved alarm is listed", alarms.awaitRow("1 00:05", substring = true))
 
-        alarmScreen.press(KeyEvent.KEYCODE_CALL) // open New alarm again
+        alarms.openNewEditor()
         assertTrue(
             "the second New alarm opens on the fresh 07:00 default, not the last visit's 0:05",
-            alarmScreen.pumpUntil { alarmScreen.shows("07:00") },
+            alarms.awaitEditorTime("07:00"),
         )
-        assertTrue("and the repeat is back to Once", alarmScreen.shows("Once"))
-        assertTrue("the previous digits are gone", !alarmScreen.shows("0:05"))
+        assertTrue("and the repeat is back to Once", alarms.showsRepeat("Once"))
+        assertTrue("the previous digits are gone", !alarms.showsEditorTime("0:05"))
 
         // A pristine seed, not an empty or four-digit entry: the first digit
         // replaces 07:00 rather than being swallowed by the four-digit cap.
-        alarmScreen.press(alarmScreen.digitKey(5))
-        assertTrue("the first digit after reopening replaces the seed", alarmScreen.shows("0:05"))
+        app.press(app.digitKey(5))
+        assertTrue("the first digit after reopening replaces the seed", alarms.showsEditorTime("0:05"))
     }
 
     @Test
     fun activityRecreationPreservesEditedAlarmTimeAndRepeat() {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms tab
-        alarmScreen.press(KeyEvent.KEYCODE_CALL) // New alarm
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("07:00") })
+        alarms.openTab()
+        alarms.openNewEditor()
+        assertTrue(alarms.awaitEditorTime("07:00"))
 
-        alarmScreen.typeTime(0, 6, 4, 5)
-        assertTrue("0645 reads as 06:45", alarmScreen.shows("06:45"))
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Once -> Daily
-        assertTrue("repeat moved to Daily", alarmScreen.pumpUntil { alarmScreen.shows("Daily") })
+        alarms.typeTime(0, 6, 4, 5)
+        assertTrue("0645 reads as 06:45", alarms.showsEditorTime("06:45"))
+        alarms.cycleRepeatNext() // Once -> Daily
+        assertTrue("repeat moved to Daily", alarms.awaitRepeat("Daily"))
 
-        alarmScreen.recreateActivity()
-        alarmScreen.settle()
+        app.recreate()
 
-        assertTrue("edited time 06:45 survived recreation", alarmScreen.pumpUntil { alarmScreen.shows("06:45") })
-        assertTrue("edited repeat Daily survived recreation", alarmScreen.pumpUntil { alarmScreen.shows("Daily") })
+        assertTrue("edited time 06:45 survived recreation", alarms.awaitEditorTime("06:45"))
+        assertTrue("edited repeat Daily survived recreation", alarms.awaitRepeat("Daily"))
     }
 
     @Test
@@ -291,14 +278,14 @@ class AlarmSchedulingFlowTest {
         awaitEnabled(id, enabled = true)
         assertFiresAt(6, 0, fireFor(id)!!.triggerAtTime)
 
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // off
+        alarms.toggleFocused() // off
         awaitEnabled(id, enabled = false)
 
         assertTrue(
             "a disabled alarm must leave nothing armed — this is the whole point of cancel",
-            alarmScreen.pumpUntil { fireFor(id) == null },
+            app.pumpUntil { fireFor(id) == null },
         )
-        assertTrue("and nothing else was left behind", alarmScreen.pumpUntil { scheduled().isEmpty() })
+        assertTrue("and nothing else was left behind", app.pumpUntil { scheduled().isEmpty() })
     }
 
     @Test
@@ -308,14 +295,14 @@ class AlarmSchedulingFlowTest {
         armFocusedRow(id)
         val armedAt = fireFor(id)!!.triggerAtTime
 
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // off
+        alarms.toggleFocused() // off
         awaitEnabled(id, enabled = false)
-        assertTrue(alarmScreen.pumpUntil { fireFor(id) == null })
-        alarmScreen.settle()
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // on again
+        assertTrue(app.pumpUntil { fireFor(id) == null })
+        app.settle(frames = 10)
+        alarms.toggleFocused() // on again
         awaitEnabled(id, enabled = true)
 
-        assertTrue("re-enabling re-arms the fire", alarmScreen.pumpUntil { fireFor(id) != null })
+        assertTrue("re-enabling re-arms the fire", app.pumpUntil { fireFor(id) != null })
         assertEquals(
             "at the same fire time, not a new one",
             armedAt,
@@ -328,17 +315,17 @@ class AlarmSchedulingFlowTest {
         seed(alarm("dawn", 6, 0), alarm("work", 8, 0))
         // The first OK turns dawn off; the wholesale re-arm that follows leaves
         // work — the other enabled alarm — armed.
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue("work got armed by the wholesale re-arm", alarmScreen.pumpUntil { fireFor("work") != null })
+        alarms.toggleFocused()
+        assertTrue("work got armed by the wholesale re-arm", app.pumpUntil { fireFor("work") != null })
         awaitEnabled("dawn", enabled = false)
-        assertTrue("dawn's fire is gone", alarmScreen.pumpUntil { fireFor("dawn") == null })
+        assertTrue("dawn's fire is gone", app.pumpUntil { fireFor("dawn") == null })
 
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_DOWN)
-        alarmScreen.settle()
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // turn work OFF
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        app.settle(frames = 10)
+        alarms.toggleFocused() // turn work OFF
         awaitEnabled("work", enabled = false)
-        assertTrue("work's fire is gone", alarmScreen.pumpUntil { fireFor("work") == null })
-        assertTrue("nothing is armed at all now", alarmScreen.pumpUntil { scheduled().isEmpty() })
+        assertTrue("work's fire is gone", app.pumpUntil { fireFor("work") == null })
+        assertTrue("nothing is armed at all now", app.pumpUntil { scheduled().isEmpty() })
     }
 
     @Test
@@ -349,19 +336,19 @@ class AlarmSchedulingFlowTest {
         assertFiresAt(6, 0, fireFor(id)!!.triggerAtTime)
 
         // `*` -> the alarm's More menu; row 1 is Edit.
-        alarmScreen.press(KeyEvent.KEYCODE_STAR)
-        assertTrue("the More menu names the alarm", alarmScreen.shows("Alarm options"))
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // Edit
-        assertTrue("the editor opened on the stored time", alarmScreen.shows("06:00"))
+        alarms.openMoreMenu()
+        assertTrue("the More menu names the alarm", alarms.isMoreMenuOpen())
+        alarms.openEditFromMore()
+        assertTrue("the editor opened on the stored time", alarms.showsEditorTime("06:00"))
 
-        alarmScreen.typeTime(0, 9, 1, 5)
-        assertTrue("0915 reads as 09:15", alarmScreen.shows("09:15"))
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // save and pop
+        alarms.typeTime(0, 9, 1, 5)
+        assertTrue("0915 reads as 09:15", alarms.showsEditorTime("09:15"))
+        alarms.save()
 
-        assertTrue("the store kept the new time", alarmScreen.pumpUntil { runBlocking { repository.findById(id) }?.hour == 9 })
+        assertTrue("the store kept the new time", app.pumpUntil { runBlocking { repository.findById(id) }?.hour == 9 })
         assertTrue(
             "the edited alarm is re-armed at the new time",
-            alarmScreen.pumpUntil {
+            app.pumpUntil {
                 fireFor(id)?.triggerAtTime?.let { at(it).hour == 9 && at(it).minute == 15 } == true
             },
         )
@@ -372,22 +359,22 @@ class AlarmSchedulingFlowTest {
 
     @Test
     fun cyclingTheRepeatToWeekendArmsTheNextWeekendRatherThanToday() {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        alarmScreen.press(KeyEvent.KEYCODE_CALL)
+        alarms.openTab()
+        alarms.openNewEditor()
         // A new alarm starts ONCE; three Rights walk it to WEEKENDS.
-        repeat(3) { alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT) }
-        assertTrue("the repeat row reads Weekend", alarmScreen.shows("Weekends"))
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER)
-        alarmScreen.settle()
+        repeat(3) { alarms.cycleRepeatNext() }
+        assertTrue("the repeat row reads Weekend", alarms.showsRepeat("Weekends"))
+        alarms.save()
+        app.settle(frames = 10)
 
-        assertTrue("the weekend repeat reached real Room", alarmScreen.pumpUntil {
+        assertTrue("the weekend repeat reached real Room", app.pumpUntil {
             runBlocking { repository.snapshot().singleOrNull()?.repeat } == Repeat.WEEKENDS.name
         })
         val id = runBlocking { repository.snapshot().single().id }
 
         assertTrue(
             "a weekend alarm is armed",
-            alarmScreen.pumpUntil { fireFor(id) != null },
+            app.pumpUntil { fireFor(id) != null },
         )
         val fire = fireFor(id)
         assertNotNull(fire)
@@ -404,15 +391,14 @@ class AlarmSchedulingFlowTest {
         seed(alarm(id, 6, 0, enabled = false))
         armFocusedRow(id)
 
-        alarmScreen.press(KeyEvent.KEYCODE_STAR) // More menu
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_DOWN) // Delete
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // asks to confirm
-        assertTrue("deleting asks first", alarmScreen.shows("Delete alarm"))
-        alarmScreen.confirmDialog(context.getString(R.string.alarm_delete_confirm))
+        alarms.openMoreMenu()
+        alarms.requestDeleteFromMore()
+        assertTrue("deleting asks first", alarms.isDeleteDialogShown())
+        alarms.confirmDelete()
 
-        assertTrue("the row is gone from real Room", alarmScreen.pumpUntil { runBlocking { repository.findById(id) } == null })
-        assertTrue("its pending fire is cancelled too", alarmScreen.pumpUntil { fireFor(id) == null })
-        assertTrue(alarmScreen.pumpUntil { scheduled().isEmpty() })
+        assertTrue("the row is gone from real Room", app.pumpUntil { runBlocking { repository.findById(id) } == null })
+        assertTrue("its pending fire is cancelled too", app.pumpUntil { fireFor(id) == null })
+        assertTrue(app.pumpUntil { scheduled().isEmpty() })
     }
 
     /**
@@ -432,16 +418,15 @@ class AlarmSchedulingFlowTest {
         seed(alarm(id, 6, 0, enabled = false))
         armFocusedRow(id)
 
-        alarmScreen.press(KeyEvent.KEYCODE_STAR)
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_DOWN)
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // the confirm dialog
-        assertTrue(alarmScreen.shows("Delete alarm"))
-        alarmScreen.press(KeyEvent.KEYCODE_BACK)
-        alarmScreen.settle()
-        assertTrue("the dialog closed", alarmScreen.pumpUntil { !alarmScreen.shows("Delete alarm") })
+        alarms.openMoreMenu()
+        alarms.requestDeleteFromMore()
+        assertTrue(alarms.isDeleteDialogShown())
+        app.press(KeyEvent.KEYCODE_BACK)
+        app.settle(frames = 10)
+        assertTrue("the dialog closed", alarms.awaitDeleteDialogClosed())
 
-        assertTrue("the alarm survives", alarmScreen.pumpUntil { runBlocking { repository.findById(id) } != null })
-        assertTrue("and so does its pending fire", alarmScreen.pumpUntil { fireFor(id) != null })
+        assertTrue("the alarm survives", app.pumpUntil { runBlocking { repository.findById(id) } != null })
+        assertTrue("and so does its pending fire", app.pumpUntil { fireFor(id) != null })
         assertEquals("nothing was deleted", 1, runBlocking { repository.count() })
     }
 
@@ -474,14 +459,14 @@ class AlarmSchedulingFlowTest {
 
     @Test
     fun aHeldOkOnTheEditorArmsTheAlarmRatherThanSavingItTwice() {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        alarmScreen.press(KeyEvent.KEYCODE_CALL)
+        alarms.openTab()
+        alarms.openNewEditor()
 
-        alarmScreen.hold(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 3)
-        alarmScreen.settle()
+        app.hold(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 3)
+        app.settle(frames = 10)
 
-        assertTrue("one held OK saves one alarm", alarmScreen.pumpUntil { runBlocking { repository.count() } == 1 })
-        assertTrue("and it is listed once", alarmScreen.pumpUntil { alarmScreen.shows(onceRow(7, 0)) })
+        assertTrue("one held OK saves one alarm", app.pumpUntil { runBlocking { repository.count() } == 1 })
+        assertTrue("and it is listed once", alarms.awaitRow(onceRow(7, 0)))
         // A second save would have left a second row and a second armed fire.
         assertEquals("exactly one alarm", 1, runBlocking { repository.count() })
         assertEquals("exactly one armed fire", 1, scheduled().size)
@@ -492,44 +477,44 @@ class AlarmSchedulingFlowTest {
         val id = "dawn"
         seed(alarm(id, 6, 0, enabled = false))
 
-        alarmScreen.hold(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 3)
-        alarmScreen.settle()
+        app.hold(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 3)
+        app.settle(frames = 10)
 
         // The initial press turned it on; a second activation would have turned
         // it straight back off, so "still on" is what acts-once means here.
         awaitEnabled(id, enabled = true)
         assertEquals("a held OK acts exactly once", true, runBlocking { repository.findById(id)?.enabled })
-        assertTrue("and the row shows its enabled mark", alarmScreen.pumpUntil { alarmScreen.shows("1 06:00 Daily ✓") })
+        assertTrue("and the row shows its enabled mark", alarms.awaitRow("1 06:00 Daily ✓"))
     }
 
     @Test
     fun aHeldDigitShortcutTogglesOneRowAndLeavesTheRestAlone() {
         seed(alarm("dawn", 6, 0), alarm("work", 8, 0), alarm("noon", 12, 0))
-        assertTrue("all three start ticked", alarmScreen.pumpUntil { alarmScreen.shows("1 06:00 Daily ✓") && alarmScreen.shows("3 12:00 Daily ✓") })
+        assertTrue("all three start ticked", app.pumpUntil { alarms.hasRow("1 06:00 Daily ✓") && alarms.hasRow("3 12:00 Daily ✓") })
 
-        alarmScreen.hold(alarmScreen.digitKey(3), repeats = 3) // the 3 shortcut is row 3
+        app.hold(app.digitKey(3), repeats = 3) // the 3 shortcut is row 3
 
         // Three repeats would toggle noon three times, landing it back on the
         // value it started with; "still off" is what acting-once looks like.
         awaitEnabled("noon", enabled = false)
         assertEquals("a held digit must not re-activate it", false, runBlocking { repository.findById("noon")?.enabled })
-        assertTrue("only row 3 lost its tick", alarmScreen.pumpUntil { alarmScreen.shows("3 12:00 Daily") && !alarmScreen.shows("3 12:00 Daily ✓") })
-        assertTrue("row 1 keeps its tick", alarmScreen.shows("1 06:00 Daily ✓"))
-        assertTrue("row 2 keeps its tick", alarmScreen.shows("2 08:00 Daily ✓"))
+        assertTrue("only row 3 lost its tick", app.pumpUntil { alarms.hasRow("3 12:00 Daily") && !alarms.hasRow("3 12:00 Daily ✓") })
+        assertTrue("row 1 keeps its tick", alarms.hasRow("1 06:00 Daily ✓"))
+        assertTrue("row 2 keeps its tick", alarms.hasRow("2 08:00 Daily ✓"))
     }
 
     @Test
     fun aHeldCallOnTheAlarmsTabPushesOneEditorNotAStack() {
         seed(alarm("dawn", 6, 0))
 
-        alarmScreen.hold(KeyEvent.KEYCODE_CALL, repeats = 3)
+        app.hold(KeyEvent.KEYCODE_CALL, repeats = 3)
 
-        assertTrue("Call reached the dispatch override", alarmScreen.pumpUntil { alarmScreen.shows("07:00") })
+        assertTrue("Call reached the dispatch override", alarms.awaitEditorTime("07:00"))
         // One clear and one pop per pushed editor: a repeated Call would have
         // stacked a second editor, and the list would not reappear.
-        alarmScreen.press(KeyEvent.KEYCODE_BACK) // clear the seeded 07:00
-        alarmScreen.press(KeyEvent.KEYCODE_BACK) // empty → pop
-        assertTrue("a single Call left a single screen to pop", alarmScreen.pumpUntil { alarmScreen.shows("1 06:00 Daily ✓") })
+        app.press(KeyEvent.KEYCODE_BACK) // clear the seeded 07:00
+        app.press(KeyEvent.KEYCODE_BACK) // empty → pop
+        assertTrue("a single Call left a single screen to pop", alarms.awaitRow("1 06:00 Daily ✓"))
         assertEquals("and it changed nothing in the store", 1, runBlocking { repository.count() })
     }
 
@@ -537,11 +522,11 @@ class AlarmSchedulingFlowTest {
     fun aHeldStarOnTheAlarmsTabOpensTheMoreMenuOnlyOnce() {
         seed(alarm("dawn", 6, 0))
 
-        alarmScreen.hold(KeyEvent.KEYCODE_STAR, repeats = 3)
+        app.hold(KeyEvent.KEYCODE_STAR, repeats = 3)
 
-        assertTrue("`*` opened the alarm's More menu", alarmScreen.pumpUntil { alarmScreen.shows("Alarm options") })
-        alarmScreen.press(KeyEvent.KEYCODE_BACK)
-        assertTrue("one Back returns to the tab", alarmScreen.pumpUntil { alarmScreen.shows("1 06:00 Daily ✓") })
+        assertTrue("`*` opened the alarm's More menu", alarms.awaitMoreMenuOpen())
+        app.press(KeyEvent.KEYCODE_BACK)
+        assertTrue("one Back returns to the tab", alarms.awaitRow("1 06:00 Daily ✓"))
     }
 
     /**
@@ -553,12 +538,12 @@ class AlarmSchedulingFlowTest {
     fun aHeldPoundStaysInertOnTheAlarmsTab() {
         seed(alarm("dawn", 6, 0))
 
-        alarmScreen.hold(KeyEvent.KEYCODE_POUND, repeats = 3)
+        app.hold(KeyEvent.KEYCODE_POUND, repeats = 3)
 
         // Clock has no player toggle, so `#` must do nothing at all — and stay
         // inert rather than escalating into navigation when held.
-        assertTrue("still on the alarms tab", alarmScreen.shows("1 06:00 Daily ✓"))
-        assertTrue("nothing was pushed by it", !alarmScreen.shows("Settings"))
+        assertTrue("still on the alarms tab", alarms.hasRow("1 06:00 Daily ✓"))
+        assertTrue("nothing was pushed by it", !settings.isTitleShown())
         assertEquals("the store is untouched", 1, runBlocking { repository.count() })
     }
 
@@ -580,13 +565,13 @@ class AlarmSchedulingFlowTest {
 
         machine.ring("once-1")
 
-        assertTrue("the ring is up", alarmScreen.pumpUntil { machine.ringing.value != null })
+        assertTrue("the ring is up", app.pumpUntil { machine.ringing.value != null })
         awaitEnabled("once-1", enabled = false)
         assertTrue(
             "and leaves nothing armed behind",
-            alarmScreen.pumpUntil { fireFor("once-1") == null },
+            app.pumpUntil { fireFor("once-1") == null },
         )
-        assertTrue(alarmScreen.pumpUntil { scheduled().isEmpty() })
+        assertTrue(app.pumpUntil { scheduled().isEmpty() })
         assertTrue("it really was armed before the fire", armedAt > clock.millis())
     }
 
@@ -606,7 +591,7 @@ class AlarmSchedulingFlowTest {
 
         machine.ring("daily-1")
 
-        assertTrue(alarmScreen.pumpUntil { machine.ringing.value != null })
+        assertTrue(app.pumpUntil { machine.ringing.value != null })
         awaitEnabled("daily-1", enabled = true)
         val rearmed = fireFor("daily-1")
         assertNotNull("tomorrow's fire is armed", rearmed)
@@ -622,17 +607,17 @@ class AlarmSchedulingFlowTest {
         armFocusedRow("daily-1")
 
         machine.ring("daily-1")
-        assertTrue(alarmScreen.pumpUntil { machine.ringing.value != null })
+        assertTrue(app.pumpUntil { machine.ringing.value != null })
 
         val snoozeMinutes = machine.snoozeMinutes.value
         val before = clock.millis()
         machine.snoozeRinging()
 
-        assertTrue("the ring clears immediately", alarmScreen.pumpUntil { machine.ringing.value == null })
+        assertTrue("the ring clears immediately", app.pumpUntil { machine.ringing.value == null })
         val target = before + snoozeMinutes * 60_000
         assertTrue(
             "the snooze lands a real pending fire at now + the snooze length",
-            alarmScreen.pumpUntil {
+            app.pumpUntil {
                 fireFor("daily-1")?.triggerAtTime?.let { kotlin.math.abs(it - target) < 10_000 } == true
             },
         )
@@ -649,19 +634,19 @@ class AlarmSchedulingFlowTest {
     fun theMoreMenusDigitsOpenEditAndDelete() {
         val id = "dawn"
         seed(alarm(id, 6, 0))
-        alarmScreen.press(KeyEvent.KEYCODE_STAR)
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("Alarm options") })
+        alarms.openMoreMenu()
+        assertTrue(alarms.awaitMoreMenuOpen())
 
-        alarmScreen.press(alarmScreen.digitKey(1)) // Edit
-        assertTrue("digit 1 opened the editor", alarmScreen.pumpUntil { alarmScreen.shows("06:00") })
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // save and pop back to More
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("Alarm options") })
+        alarms.openEditFromMoreByDigit()
+        assertTrue("digit 1 opened the editor", alarms.awaitEditorTime("06:00"))
+        alarms.save()
+        assertTrue(alarms.awaitMoreMenuOpen())
 
-        alarmScreen.press(alarmScreen.digitKey(2)) // Delete
-        assertTrue("digit 2 opened the delete confirmation", alarmScreen.pumpUntil { alarmScreen.shows("Delete alarm") })
-        alarmScreen.confirmDialog(context.getString(R.string.alarm_delete_confirm))
+        alarms.requestDeleteByDigit()
+        assertTrue("digit 2 opened the delete confirmation", alarms.awaitDeleteDialog())
+        alarms.confirmDelete()
 
-        assertTrue("the delete went through", alarmScreen.pumpUntil { runBlocking { repository.findById(id) } == null })
+        assertTrue("the delete went through", app.pumpUntil { runBlocking { repository.findById(id) } == null })
     }
 
     @Test
@@ -674,15 +659,15 @@ class AlarmSchedulingFlowTest {
 
         // Walk focus down to compose the lower rows (the default Robolectric
         // viewport shows only the first few), the way a user scrolls.
-        repeat(8) { alarmScreen.press(KeyEvent.KEYCODE_DPAD_DOWN) }
-        alarmScreen.settle()
-        assertTrue("row nine is numbered", alarmScreen.shows("9 09:00 Daily ✓"))
+        repeat(8) { app.press(KeyEvent.KEYCODE_DPAD_DOWN) }
+        app.settle(frames = 10)
+        assertTrue("row nine is numbered", alarms.hasRow("9 09:00 Daily ✓"))
 
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_DOWN)
-        alarmScreen.settle()
-        assertTrue("row ten carries no number", alarmScreen.shows("10:00 Daily ✓"))
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        app.settle(frames = 10)
+        assertTrue("row ten carries no number", alarms.hasRow("10:00 Daily ✓"))
 
-        alarmScreen.press(alarmScreen.digitKey(9))
+        alarms.toggleRowByDigit(9)
         awaitEnabled("a9", enabled = false)
         assertEquals(
             "digit 9 hit row nine, not row ten",
@@ -695,98 +680,97 @@ class AlarmSchedulingFlowTest {
     fun editingAnExistingAlarmLoadsItsStoredTimeAndRepeat() {
         val id = "weekday"
         seed(alarm(id, 6, 30, repeat = Repeat.WEEKDAYS.name))
-        alarmScreen.press(KeyEvent.KEYCODE_STAR)
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("Alarm options") })
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // Edit
+        alarms.openMoreMenu()
+        assertTrue(alarms.awaitMoreMenuOpen())
+        alarms.openEditFromMore()
 
-        assertTrue("the stored time loaded", alarmScreen.pumpUntil { alarmScreen.shows("06:30") })
-        assertTrue("and the stored repeat, not the Once default", alarmScreen.shows("Weekdays"))
+        assertTrue("the stored time loaded", alarms.awaitEditorTime("06:30"))
+        assertTrue("and the stored repeat, not the Once default", alarms.showsRepeat("Weekdays"))
     }
 
     @Test
     fun theEditorCyclesRepeatLeftAndWrapsAndTheHintTapCyclesToo() {
         val id = "roundtrip"
         seed(alarm(id, 7, 0, repeat = "ONCE"))
-        alarmScreen.press(KeyEvent.KEYCODE_STAR)
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("Alarm options") })
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // Edit
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("07:00") })
-        assertTrue("opens on the stored Once", alarmScreen.shows("Once"))
+        alarms.openMoreMenu()
+        assertTrue(alarms.awaitMoreMenuOpen())
+        alarms.openEditFromMore()
+        assertTrue(alarms.awaitEditorTime("07:00"))
+        assertTrue("opens on the stored Once", alarms.showsRepeat("Once"))
 
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_LEFT)
-        assertTrue("Left wraps Once to the last repeat", alarmScreen.pumpUntil { alarmScreen.shows("Weekends") })
+        alarms.cycleRepeatPrevious()
+        assertTrue("Left wraps Once to the last repeat", alarms.awaitRepeat("Weekends"))
 
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("Once") })
+        alarms.cycleRepeatNext()
+        assertTrue("Right wraps Weekends back to Once", alarms.awaitRepeat("Once"))
 
-        alarmScreen.clickRepeatHint()
-        assertTrue("the hint tap cycles once", alarmScreen.pumpUntil { alarmScreen.shows("Daily") })
+        alarms.tapRepeatHint()
+        assertTrue("the hint tap cycles once", alarms.awaitRepeat("Daily"))
 
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_CENTER) // save
+        alarms.save()
         assertTrue(
             "the hint-tapped repeat persisted",
-            alarmScreen.pumpUntil { runBlocking { repository.findById(id)?.repeat } == "DAILY" },
+            app.pumpUntil { runBlocking { repository.findById(id)?.repeat } == "DAILY" },
         )
     }
 
     @Test
     fun starOnAnEmptyAlarmsTabStillPushesSettingsThroughTheRealDispatch() {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms tab, no seeds
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows(context.getString(R.string.alarm_new_row)) })
+        alarms.openTab()
+        assertTrue(alarms.awaitTab())
 
-        alarmScreen.press(KeyEvent.KEYCODE_STAR)
+        app.press(KeyEvent.KEYCODE_STAR)
 
         assertTrue(
             "the tab override declined, so Home's default pushed Settings",
-            alarmScreen.pumpUntil { alarmScreen.shows(context.getString(R.string.settings_title)) },
+            settings.awaitTitleShown(),
         )
-        alarmScreen.press(KeyEvent.KEYCODE_BACK)
-        assertTrue("one Back returns to the alarms tab", alarmScreen.pumpUntil { alarmScreen.shows(context.getString(R.string.alarm_new_row)) })
+        app.press(KeyEvent.KEYCODE_BACK)
+        assertTrue("one Back returns to the alarms tab", alarms.awaitTab())
     }
 
     @Test
     fun theAlarmEditorOwnsKeypadFocusOnTheRealScreen() {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        alarmScreen.press(KeyEvent.KEYCODE_CALL) // the alarms tab's Call opens a new editor
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("07:00") })
+        alarms.openTab()
+        alarms.openNewEditor()
+        assertTrue(alarms.awaitEditorTime("07:00"))
 
         // The editor column must be the focused node, or every digit would fall
         // through to the launcher behind it (the tier-3 test proves the same on
         // a host; this proves the real activity's tree).
-        alarmScreen.assertEditorOwnsKeypadFocus()
+        alarms.assertEditorOwnsKeypadFocus()
     }
 
     @Test
     fun anOutOfRangeAlarmDigitIsRejectedAndTheFaceStaysValid() {
-        alarmScreen.press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        alarmScreen.press(KeyEvent.KEYCODE_CALL)
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("07:00") })
-        alarmScreen.press(KeyEvent.KEYCODE_BACK) // clear the seeded 07:00 in one press
-        assertTrue(alarmScreen.shows("0:00"))
+        alarms.openTab()
+        alarms.openNewEditor()
+        assertTrue(alarms.awaitEditorTime("07:00"))
+        alarms.clearSeed()
 
-        listOf(2, 4, 0).forEach { alarmScreen.press(alarmScreen.digitKey(it)) }
-        assertTrue("240 reads as 2:40", alarmScreen.shows("2:40"))
+        listOf(2, 4, 0).forEach { app.press(app.digitKey(it)) }
+        assertTrue("240 reads as 2:40", alarms.showsEditorTime("2:40"))
 
-        alarmScreen.press(alarmScreen.digitKey(0)) // 2400 would be hour 24: rejected
-        assertTrue("the face stays a valid time", alarmScreen.shows("2:40"))
-        assertTrue("and never shows an invalid face", !alarmScreen.shows("0:00"))
+        app.press(app.digitKey(0)) // 2400 would be hour 24: rejected
+        assertTrue("the face stays a valid time", alarms.showsEditorTime("2:40"))
+        assertTrue("and never shows an invalid face", !alarms.showsEditorTime("0:00"))
 
-        alarmScreen.press(KeyEvent.KEYCODE_BACK) // the rejected key left the entry at three digits
-        assertTrue("one Back drops to 0:24", alarmScreen.shows("0:24"))
-        alarmScreen.press(alarmScreen.digitKey(5)) // a valid fourth digit still appends
-        assertTrue("245 reads as 2:45", alarmScreen.shows("2:45"))
+        app.press(KeyEvent.KEYCODE_BACK) // the rejected key left the entry at three digits
+        assertTrue("one Back drops to 0:24", alarms.showsEditorTime("0:24"))
+        app.press(app.digitKey(5)) // a valid fourth digit still appends
+        assertTrue("245 reads as 2:45", alarms.showsEditorTime("2:45"))
     }
 
     @Test
     fun theMoreMenuRendersItsHeaderAndNumberedActionsWithoutHintDock() {
         seed(alarm("morning", 7, 30))
-        alarmScreen.press(KeyEvent.KEYCODE_STAR)
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("Alarm options") })
+        alarms.openMoreMenu()
+        assertTrue(alarms.awaitMoreMenuOpen())
 
-        assertTrue("the time subtitle identifies the alarm", alarmScreen.shows("07:30", substring = true))
-        assertTrue(alarmScreen.shows("1 ${context.getString(R.string.alarm_more_edit)}"))
-        assertTrue(alarmScreen.shows("2 ${context.getString(R.string.alarm_more_delete)}"))
-        alarmScreen.assertHintBarAbsent()
+        assertTrue("the time subtitle identifies the alarm", alarms.showsMoreSubtitle("07:30"))
+        assertTrue(alarms.hasEditAction())
+        assertTrue(alarms.hasDeleteAction())
+        alarms.assertHintBarAbsent()
     }
 
     @Test
@@ -794,12 +778,12 @@ class AlarmSchedulingFlowTest {
         // Navigator has no @Singleton scope, so an injected instance would be a
         // different object from the one the activity's tree observes; push on
         // the activity's own navigator.
-        alarmScreen.openMoreFor("missing")
-        assertTrue(alarmScreen.pumpUntil { alarmScreen.shows("Alarm options") })
+        alarms.openMoreFor("missing")
+        assertTrue(alarms.awaitMoreMenuOpen())
 
-        assertTrue("the actions still render", alarmScreen.shows("1 ${context.getString(R.string.alarm_more_edit)}"))
+        assertTrue("the actions still render", alarms.hasEditAction())
         // No subtitle means no time-shaped text anywhere on the menu: the title,
         // actions and hints contain no colon.
-        alarmScreen.assertNoTimeSubtitle()
+        alarms.assertNoTimeSubtitle()
     }
 }

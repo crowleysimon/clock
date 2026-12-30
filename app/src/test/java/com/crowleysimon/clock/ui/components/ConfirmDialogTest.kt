@@ -1,9 +1,15 @@
 package com.crowleysimon.clock.ui.components
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.crowleysimon.clock.testing.robots.LegacyDialogHarness
-import com.crowleysimon.clock.testing.robots.commonscreens.ConfirmDialogRobot
+import com.crowleysimon.family.ui.components.ConfirmDialog
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -41,44 +47,59 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34]) // Robolectric runs at the app's minSdk (34), the oldest supported platform.
 class ConfirmDialogTest {
     @get:Rule
-    val harness = LegacyDialogHarness()
-    private val dialog = ConfirmDialogRobot(harness)
+    val composeRule = createComposeRule()
 
     private var confirmed = 0
     private var dismissed = 0
 
+    private fun show() {
+        composeRule.setContent {
+            ConfirmDialog(
+                title = "Delete alarm",
+                message = "This cannot be undone.",
+                confirmLabel = "Delete",
+                cancelLabel = "Cancel",
+                onConfirm = { confirmed++ },
+                onDismiss = { dismissed++ },
+            )
+        }
+        composeRule.waitForIdle()
+    }
+
     @Test
     fun rendersItsTextAndWiresBothButtonsToTheirCallbacks() {
-        dialog.show(onConfirm = { confirmed++ }, onDismiss = { dismissed++ })
-        dialog.assertContentIsDisplayed()
+        show()
+        composeRule.onNodeWithText("Delete alarm").assertIsDisplayed()
+        composeRule.onNodeWithText("This cannot be undone.").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").assertIsDisplayed()
 
-        dialog.clickConfirm()
+        composeRule.onNodeWithText("Delete").performClick()
         assertEquals("the confirm button runs onConfirm", 1, confirmed)
         assertEquals("and not onDismiss", 0, dismissed)
 
-        dialog.clickCancel()
+        composeRule.onNodeWithText("Cancel").performClick()
         assertEquals("the dismiss button runs onDismiss", 1, dismissed)
         assertEquals("and did not run onConfirm again", 1, confirmed)
     }
 
     @Test
     fun dpadMovesFocusBetweenTheButtonsAndOkActivatesTheFocusedOne() {
-        dialog.show(onConfirm = { confirmed++ }, onDismiss = { dismissed++ })
+        show()
 
         // Cancel holds initial focus, so a stray OK dismisses rather than
         // confirms. Falsified by making Cancel a non-focus target: the dialog
         // then cannot focus it. (Merely dropping the `focusRequester` does not
         // change that — M3 already focuses the dismiss button by default.)
-        dialog.assertCancelIsFocused()
-        dialog.pressOnCancel(Key.DirectionCenter)
+        composeRule.onNodeWithText("Cancel").assertIsFocused()
+        composeRule.onNodeWithText("Cancel").performKeyInput { pressKey(Key.DirectionCenter) }
         assertEquals("OK on the focused Cancel dismisses", 1, dismissed)
         assertEquals("and does not confirm", 0, confirmed)
 
         // Right moves focus to the confirm button; OK then runs onConfirm.
-        dialog.pressOnCancel(Key.DirectionRight)
-        dialog.assertConfirmIsFocused()
+        composeRule.onNodeWithText("Cancel").performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.onNodeWithText("Delete").assertIsFocused()
 
-        dialog.pressOnConfirm(Key.DirectionCenter)
+        composeRule.onNodeWithText("Delete").performKeyInput { pressKey(Key.DirectionCenter) }
         assertEquals("OK on the focused confirm button runs onConfirm", 1, confirmed)
         assertEquals("and does not dismiss a second time", 1, dismissed)
     }
@@ -90,14 +111,14 @@ class ConfirmDialogTest {
      */
     @Test
     fun callDoesNotConfirmOrDismissTheDialog() {
-        dialog.show(onConfirm = { confirmed++ }, onDismiss = { dismissed++ })
-        dialog.assertCancelIsFocused()
+        show()
+        composeRule.onNodeWithText("Cancel").assertIsFocused()
 
-        dialog.pressOnCancel(Key.Call)
-        dialog.waitForIdle()
+        composeRule.onNodeWithText("Cancel").performKeyInput { pressKey(Key.Call) }
+        composeRule.waitForIdle()
 
         assertEquals("Call must not confirm the dialog", 0, confirmed)
         assertEquals("nor dismiss it", 0, dismissed)
-        dialog.assertTitleIsDisplayed()
+        composeRule.onNodeWithText("Delete alarm").assertIsDisplayed()
     }
 }
