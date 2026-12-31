@@ -9,6 +9,9 @@
     <!-- Home -->
     <string name="home_empty">No timers running</string>
     <string name="home_empty_hint">Timers, alarms and the stopwatch appear here</string>
+    <string name="timers_empty_hint">Press Call to set a timer</string>
+    <string name="alarms_empty">No alarms set</string>
+    <string name="alarms_empty_hint">Press Call to add an alarm</string>
 
     <!-- Tabs -->
     <string name="tab_timers">"Timers"</string>
@@ -84,6 +87,7 @@
     <string name="licence_kotlin_coroutines">"Kotlin coroutines (test only)"</string>
     <string name="licence_robolectric">"Robolectric (test only)"</string>
     <string name="licence_junit">"JUnit 4 (test only)"</string>
+    <string name="licence_inter">"Inter typeface (bundled in family-ui)"</string>
     <plurals name="settings_snooze_minutes">
         <item quantity="one">"%d minute"</item>
         <item quantity="other">"%d minutes"</item>

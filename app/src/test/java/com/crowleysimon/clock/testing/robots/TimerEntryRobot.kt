@@ -15,7 +15,7 @@ class TimerEntryRobot(
     }
 
     fun openViaNewRow() {
-        app.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        app.press(KeyEvent.KEYCODE_CALL)
         assertTrue("TimerEntry opened", awaitEmpty())
     }
 
@@ -44,7 +44,7 @@ class TimerEntryRobot(
         confirm()
         assertTrue(
             "returned to Timers tab",
-            app.pumpUntil { textPresent(app.string(R.string.timer_new_row)) },
+            app.pumpUntil { textPresent("Timer · ", substring = true) },
         )
     }
 

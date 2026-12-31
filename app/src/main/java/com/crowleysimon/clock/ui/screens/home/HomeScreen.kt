@@ -2,9 +2,6 @@ package com.crowleysimon.clock.ui.screens.home
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -14,11 +11,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import com.crowleysimon.clock.R
 import com.crowleysimon.clock.service.ClockConnection
 import com.crowleysimon.family.ui.components.HomeTabs
+import com.crowleysimon.family.ui.components.ScreenHeader
 import com.crowleysimon.clock.ui.nav.AppController
 import com.crowleysimon.clock.ui.nav.HomeTab
 import com.crowleysimon.clock.ui.nav.Navigator
@@ -62,11 +58,7 @@ fun HomeScreen(
                 }
             },
     ) {
-        Text(
-            text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-        )
+        ScreenHeader(title = stringResource(R.string.app_name))
         HomeTabs(
             labels = listOf(
                 stringResource(R.string.tab_timers),

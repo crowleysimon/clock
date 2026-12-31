@@ -97,8 +97,9 @@ class LicencesScreenTest {
     fun `the whole list is reachable with Down`() {
         setScreen()
 
-        // The list is a scrolling DpadList: the last entry must come into view.
-        press(List(Licenses.entries.size + 4) { Key.DirectionDown })
+        // The list is a scrolling DpadList: step exactly to the last entry
+        // (wrapping would pass the end back into the top rows).
+        press(List(Licenses.entries.size - 1) { Key.DirectionDown })
 
         composeRule.onNodeWithText(name(Licenses.entries.last()), substring = true).assertIsDisplayed()
     }

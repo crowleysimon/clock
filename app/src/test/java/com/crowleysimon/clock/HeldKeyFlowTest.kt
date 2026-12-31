@@ -114,15 +114,9 @@ class HeldKeyFlowTest {
         openSeededAlarms()
         assertEquals("06:00", alarms.focusedAlarmTime())
 
-        // The unnumbered "New alarm" row leads the list now, so Up reaches it
-        // before anything wraps. It has no alarm behind it, so the `*` hint
-        // (Settings, where an alarm row's is More) is what says focus is there.
-        app.press(KeyEvent.KEYCODE_DPAD_UP)
-        assertTrue("the leading New alarm row holds focus", home.isSettingsHintShown())
-
-        // Two events from there: the first wraps to the last alarm, the
-        // second climbs to the one before it. A guard would have stopped
-        // after the wrap, leaving the last row.
+        // Two events from row 0 (06:00): the first wraps to the last alarm
+        // (20:00), the second climbs to 12:00. A guard would have stopped
+        // after the wrap, leaving 20:00.
         app.hold(KeyEvent.KEYCODE_DPAD_UP, repeats = 1)
 
         assertEquals("holding Up wraps to the last row and keeps climbing", "12:00", alarms.focusedAlarmTime())
@@ -148,15 +142,13 @@ class HeldKeyFlowTest {
     fun aHeldDownScrollsPastTheEndAndWrapsToTheFirstRow() {
         openSeededAlarms()
 
-        // 4 events from row 1 on a 5-row list: down the four alarms and back
-        // to the top, which is the leading New alarm row. Its `*` hint reads
-        // Settings where an alarm row's reads More — focus is otherwise
-        // invisible, so the hint is what the assertion sees.
+        // 4 events from row 0 on a 4-row list wraps straight back to 06:00.
         app.hold(KeyEvent.KEYCODE_DPAD_DOWN, repeats = 3)
 
-        assertTrue(
+        assertEquals(
             "a held Down that runs off the end wraps to the first row",
-            home.isSettingsHintShown(),
+            "06:00",
+            alarms.focusedAlarmTime(),
         )
     }
 

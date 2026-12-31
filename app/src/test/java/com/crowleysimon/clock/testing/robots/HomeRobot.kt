@@ -21,13 +21,14 @@ class HomeRobot(
     private val app: ClockAppRobot,
 ) {
     fun isOnTimersTab(): Boolean =
-        textPresent(app.string(R.string.timer_new_row))
+        textPresent(app.string(R.string.home_empty)) || hasTimerRow()
 
     fun awaitTimersTab(): Boolean =
         app.pumpUntil { isOnTimersTab() }
 
     fun isOnAlarmsTab(): Boolean =
-        textPresent(app.string(R.string.alarm_new_row))
+        textPresent(app.string(R.string.alarms_empty)) ||
+            textPresent(":", substring = true)
 
     fun awaitAlarmsTab(): Boolean =
         app.pumpUntil { isOnAlarmsTab() }
@@ -80,7 +81,7 @@ class HomeRobot(
     }
 
     fun tapNewTimerRow() {
-        app.composeRule.onNodeWithText(app.string(R.string.timer_new_row)).performClick()
+        app.composeRule.onNodeWithText(app.string(R.string.hint_new_timer)).performClick()
         app.settle()
     }
 

@@ -1,9 +1,7 @@
 package com.crowleysimon.clock.ui.screens.stopwatch
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,7 +16,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -35,9 +32,9 @@ import com.crowleysimon.clock.stopwatch.StopwatchRules
 import com.crowleysimon.clock.stopwatch.StopwatchState
 import com.crowleysimon.family.ui.components.DpadList
 import com.crowleysimon.family.ui.components.FocusableRow
-import com.crowleysimon.family.ui.components.Hint
-import com.crowleysimon.family.ui.components.HintBar
-import com.crowleysimon.family.ui.components.Keycap
+import com.crowleysimon.family.ui.components.Softkey
+import com.crowleysimon.family.ui.components.SoftkeyBar
+import com.crowleysimon.family.ui.theme.FamilyTheme
 import com.crowleysimon.clock.ui.format.Formatters
 import com.crowleysimon.clock.ui.format.nowTicker
 
@@ -112,31 +109,27 @@ fun StopwatchScreen(
         }
     }
 
-    val cardShape = RoundedCornerShape(24.dp)
+    val colors = FamilyTheme.colors
+    val cardShape = RoundedCornerShape(10.dp)
 
     Column(modifier = modifier.fillMaxSize().testTag("stopwatch-tab")) {
         Text(
             text = Formatters.stopwatch(connection.stopwatchElapsedMs(stopwatch, now)),
             style = MaterialTheme.typography.displayMedium.copy(
                 fontWeight = FontWeight.Bold,
-                fontFeatureSettings = "tnum",
             ),
-            color = if (stopwatch.running) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
+            color = if (stopwatch.running) colors.accent else colors.textPrimary,
             textAlign = TextAlign.Center,
             autoSize = TextAutoSize.StepBased(
                 minFontSize = 24.sp,
-                maxFontSize = 40.sp,
+                maxFontSize = 36.sp,
             ),
             softWrap = false,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp)
                 .background(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = colors.surfaceSubtle,
                     shape = cardShape,
                 )
                 .padding(horizontal = 12.dp, vertical = 14.dp)
@@ -158,42 +151,29 @@ fun StopwatchScreen(
             modifier = Modifier.weight(1f),
             focusRequester = listFocus,
         ) { row, focused ->
+            val ordinal = if (row is StopwatchRow.Control) controls.indexOf(row.action) + 1 else null
             FocusableRow(
                 focused = focused,
+                shortcutNumber = ordinal,
+                hideShortcutSemantics = true,
                 onClick = if (row is StopwatchRow.Control) ({ activate(row) }) else null,
             ) {
                 when (row) {
-                    is StopwatchRow.Control -> {
-                        val ordinal = controls.indexOf(row.action) + 1
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (ordinal in 1..9) {
-                                Keycap(label = ordinal.toString())
-                            }
-                            Text(
-                                text = stringResource(row.action.label),
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontWeight = if (ordinal == 1) FontWeight.SemiBold else FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
+                    is StopwatchRow.Control -> Text(
+                        text = stringResource(row.action.label),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (ordinal == 1) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = colors.textPrimary,
+                    )
 
                     is StopwatchRow.Lap -> Text(
                         text = lapRowText(row.index, row.splitMs, stopwatch.laps),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        // Lap · split · +delta is too wide for the row's
-                        // 6 dp + 10 dp padding at bodyMedium on a 200 dp
-                        // screen: step the size down until it fits one line.
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (focused) colors.textSecondaryFocused else colors.textSecondary,
                         autoSize = TextAutoSize.StepBased(
-                            minFontSize = 12.sp,
-                            maxFontSize = 14.sp,
+                            minFontSize = 10.sp,
+                            maxFontSize = 12.sp,
                         ),
                         softWrap = false,
                         maxLines = 1,
@@ -201,13 +181,11 @@ fun StopwatchScreen(
                 }
             }
         }
-        HintBar(
-            hints = listOf(
-                Hint(
-                    key = "*",
-                    label = stringResource(R.string.hint_settings),
-                    onClick = onSettings,
-                ),
+        SoftkeyBar(
+            center = Softkey(
+                key = "*",
+                label = stringResource(R.string.hint_settings),
+                onClick = onSettings,
             ),
         )
     }

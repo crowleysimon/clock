@@ -93,7 +93,7 @@ class ClockRootPopStateTest {
             }
         }
         composeRule.waitUntilAtLeastOneExists(
-            hasText(str(R.string.timer_new_row)),
+            hasText(str(R.string.home_empty)),
             timeoutMillis = 5_000,
         )
 
@@ -110,7 +110,7 @@ class ClockRootPopStateTest {
         // System Back: ClockRoot's BackHandler pops Settings.
         composeRule.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitUntilAtLeastOneExists(
-            hasText(str(R.string.timer_new_row)),
+            hasText(str(R.string.home_empty)),
             timeoutMillis = 5_000,
         )
 

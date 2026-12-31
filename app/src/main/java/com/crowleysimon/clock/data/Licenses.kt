@@ -33,6 +33,11 @@ object Licenses {
             licence = "MIT",
         ),
         LicenseEntry(
+            groupPrefix = "org.rsms.inter",
+            name = R.string.licence_inter,
+            licence = "SIL OFL 1.1",
+        ),
+        LicenseEntry(
             groupPrefix = "org.jetbrains.kotlinx",
             name = R.string.licence_kotlin_coroutines,
             licence = "Apache-2.0",
