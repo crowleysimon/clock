@@ -898,7 +898,7 @@ class TimerStopwatchFlowTest {
     fun theLicencesListScrollsToItsLastEntry() {
         settings.openLicences()
 
-        repeat(11) { app.press(KeyEvent.KEYCODE_DPAD_DOWN) } // 7 entries + margin
+        repeat(com.crowleysimon.clock.data.Licenses.entries.size - 1) { app.press(KeyEvent.KEYCODE_DPAD_DOWN) }
 
         assertTrue("the last entry is reachable", settings.awaitLicenceEntry("JUnit 4 (test only)"))
     }

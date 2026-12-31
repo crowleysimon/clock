@@ -49,7 +49,8 @@ class AlarmsRobot(
     }
 
     fun isOnTab(): Boolean =
-        textPresent(app.string(R.string.alarm_new_row))
+        textPresent(app.string(R.string.alarms_empty)) ||
+            textPresent(":", substring = true)
 
     fun awaitTab(): Boolean =
         app.pumpUntil { isOnTab() }

@@ -130,7 +130,7 @@ class MultiTimerAndStopwatchFlowTest {
         app.waitForIdle()
         assertTrue(home.isOnTimersTab())
 
-        app.hold(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 3)
+        app.hold(KeyEvent.KEYCODE_CALL, repeats = 3)
         assertTrue("TimerEntry opened", timerEntry.awaitEmpty())
 
         // One Back must return to Timers tab; a stacked second entry would stay on TimerEntry.

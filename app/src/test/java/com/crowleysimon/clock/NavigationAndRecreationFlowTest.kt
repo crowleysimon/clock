@@ -262,22 +262,17 @@ class NavigationAndRecreationFlowTest {
 
     @Test
     fun alarmsTabLeadingNewAlarmRowOpensSettingsOnStarAndEditorOnOk() {
-        alarms.seed(dao, alarm("a1", 6, 0))
-
         alarms.openTab()
-        assertTrue(alarms.awaitRow("1 06:00 Daily ✓"))
+        assertTrue(alarms.awaitTab())
+        assertTrue("hint bar advertises Settings on empty Alarms tab", home.awaitSettingsHint())
 
-        // Move up from first alarm onto the leading "New alarm" row.
-        app.press(KeyEvent.KEYCODE_DPAD_UP)
-        assertTrue("hint bar switches to Settings on New alarm row", home.awaitSettingsHint())
-
-        // `*` on the New alarm row delegates to Home's Settings, not AlarmMore.
+        // `*` on the empty Alarms tab delegates to Home's Settings, not AlarmMore.
         settings.open()
         app.pressBack()
-        assertTrue("returned to Alarms tab", alarms.awaitRow("1 06:00 Daily ✓"))
+        assertTrue("returned to empty Alarms tab", alarms.awaitTab())
 
-        // Focus is still on the leading New alarm row; OK pushes New alarm editor.
-        app.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        // Call pushes New alarm editor.
+        app.press(KeyEvent.KEYCODE_CALL)
         assertTrue("New alarm editor opened", app.pumpUntil { alarms.isEditorTitleShown() && alarms.showsEditorTime("07:00") })
     }
 }

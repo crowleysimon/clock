@@ -21,7 +21,10 @@ class StopwatchRobot(
         if (checkAlarmsTab) {
             assertTrue(
                 "passed Alarms tab",
-                app.pumpUntil { textPresent(app.string(R.string.alarm_new_row)) },
+                app.pumpUntil {
+                    textPresent(app.string(R.string.alarms_empty)) ||
+                        textPresent(app.string(R.string.hint_new_alarm))
+                },
             )
         }
         app.press(KeyEvent.KEYCODE_DPAD_RIGHT)

@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.crowleysimon.clock.R
 import com.crowleysimon.clock.service.ClockConnection
+import com.crowleysimon.clock.timer.TimerRules
 import com.crowleysimon.clock.timer.TimerState
 import com.crowleysimon.clock.ui.format.Formatters
 import com.crowleysimon.clock.ui.format.nowTicker
