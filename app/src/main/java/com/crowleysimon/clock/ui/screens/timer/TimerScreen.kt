@@ -30,10 +30,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.crowleysimon.clock.LocalClock
 import com.crowleysimon.clock.R
 import com.crowleysimon.clock.service.ClockConnection
-import com.crowleysimon.clock.timer.TimerRules
 import com.crowleysimon.clock.timer.TimerState
 import com.crowleysimon.clock.ui.format.Formatters
 import com.crowleysimon.clock.ui.format.nowTicker
@@ -63,9 +61,9 @@ fun TimerScreen(
     modifier: Modifier = Modifier,
 ) {
     val timers by connection.timers.collectAsStateWithLifecycle()
-    val clock = LocalClock.current
-    val now by remember { nowTicker({ clock.millis() }, 1_000L) }
-        .collectAsStateWithLifecycle(initialValue = clock.millis())
+    val initialNow = connection.durationNowMs()
+    val now by remember { nowTicker(connection::durationNowMs, 1_000L) }
+        .collectAsStateWithLifecycle(initialValue = initialNow)
 
     var selected by rememberSaveable { mutableIntStateOf(0) }
     var pendingCancel by remember { mutableStateOf<TimerState?>(null) }

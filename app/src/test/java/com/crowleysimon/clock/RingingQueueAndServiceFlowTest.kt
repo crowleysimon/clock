@@ -3,12 +3,7 @@ package com.crowleysimon.clock
 import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
-import android.os.Looper
 import android.view.KeyEvent
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.alarm.Repeat
 import com.crowleysimon.clock.data.AlarmDao
@@ -18,13 +13,12 @@ import com.crowleysimon.clock.service.AlarmScheduler
 import com.crowleysimon.clock.service.ClockService
 import com.crowleysimon.clock.service.ClockStateMachine
 import com.crowleysimon.clock.service.Notifications
-import com.crowleysimon.clock.testing.dispatchHeldKey
-import com.crowleysimon.clock.testing.dispatchKey
+import com.crowleysimon.clock.testing.robots.ClockAppRobot
+import com.crowleysimon.clock.testing.robots.RingingActivityRobot
 import com.crowleysimon.clock.ui.screens.ringing.RingingActivity
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -35,12 +29,10 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
-import org.robolectric.shadows.ShadowLooper
 
 /**
  * Layer-5 ringing queue, service intent delivery, and [RingingActivity] key
@@ -55,7 +47,7 @@ class RingingQueueAndServiceFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val app = ClockAppRobot()
 
     @Inject lateinit var machine: ClockStateMachine
 
@@ -65,47 +57,16 @@ class RingingQueueAndServiceFlowTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    private fun str(id: Int): String = context.getString(id)
-
     @Before
     fun setUp() {
         ShadowAlarmManager.reset()
         hiltRule.inject()
     }
 
-    // -- pumping & helpers -----------------------------------------------------
-
-    private fun pump(millis: Long = 50) {
-        shadowOf(Looper.getMainLooper()).idleFor(millis, TimeUnit.MILLISECONDS)
-        composeRule.mainClock.advanceTimeBy(millis)
-        composeRule.waitForIdle()
-    }
-
-    private fun settle(frames: Int = 8) {
-        repeat(frames) { pump() }
-    }
-
-    private fun pumpUntil(timeoutMillis: Long = 10_000, condition: () -> Boolean): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMillis
-        while (!condition() && System.currentTimeMillis() < deadline) {
-            pump()
-            ShadowLooper.idleMainLooper()
-            Thread.sleep(5)
-        }
-        return condition()
-    }
-
-    private fun present(text: String, substring: Boolean = false): Boolean =
-        composeRule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
-
+    // -- fixtures ---------------------------------------------------------------
     private fun seedAlarm(id: String, hour: Int, minute: Int, repeat: String = Repeat.DAILY.name) {
         runBlocking { dao.upsert(AlarmEntity(id, hour, minute, repeat, true, 0L, 0L)) }
-        composeRule.waitForIdle()
-    }
-
-    private fun startClockService(): ClockService {
-        val intent = Intent(context, ClockService::class.java)
-        return Robolectric.buildService(ClockService::class.java, intent).create().get()
+        app.waitForIdle()
     }
 
     private fun fireAlarmOn(service: ClockService, alarmId: String) {
@@ -113,94 +74,92 @@ class RingingQueueAndServiceFlowTest {
             .setAction(AlarmScheduler.ACTION_FIRE_ALARM)
             .putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarmId)
         service.onStartCommand(intent, 0, 1)
-        settle()
+        app.settle()
     }
-
-    private fun launchRingingFace(): RingingActivity =
-        Robolectric.buildActivity(RingingActivity::class.java).setup().get()
 
     // -- queued alarms through ClockService + RingingActivity ------------------
 
     @Test
     fun queuedAlarmsPromoteInOrderThroughRealServiceAndRingingActivity() {
-        composeRule.waitForIdle()
+        app.waitForIdle()
         seedAlarm("first", 6, 0, Repeat.ONCE.name)
         seedAlarm("second", 7, 30, Repeat.DAILY.name)
-        val service = startClockService()
+        val service = app.startClockService(context)
 
         fireAlarmOn(service, "first")
-        assertTrue("first alarm ringing", pumpUntil { machine.ringing.value?.id == "first" })
+        assertTrue("first alarm ringing", app.pumpUntil { machine.ringing.value?.id == "first" })
         fireAlarmOn(service, "second") // queues behind first
 
-        val face = launchRingingFace()
-        assertTrue("face displays first alarm time 06:00", pumpUntil { present("06:00") })
+        val face = RingingActivityRobot.launch(app)
+        assertTrue("face displays first alarm time 06:00", face.awaitAlarmTime("06:00"))
         assertFalse("face is active", face.isFinishing)
 
         // Dismiss first alarm -> second alarm promotes immediately without closing the face.
         face.dispatchKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue("second alarm promoted to ringing slot", pumpUntil { machine.ringing.value?.id == "second" })
-        assertTrue("face updates to second alarm time 07:30", pumpUntil { present("07:30") })
+        assertTrue("second alarm promoted to ringing slot", app.pumpUntil { machine.ringing.value?.id == "second" })
+        assertTrue("face updates to second alarm time 07:30", face.awaitAlarmTime("07:30"))
         assertFalse("face stays open for the queued alarm", face.isFinishing)
         assertTrue(
             "first ONCE alarm auto-disabled in Room",
-            pumpUntil { runBlocking { repository.findById("first")?.enabled } == false },
+            app.pumpUntil { runBlocking { repository.findById("first")?.enabled } == false },
         )
 
         // Snooze second alarm -> ring clears, face finishes, snooze armed.
         face.dispatchKey(KeyEvent.KEYCODE_CALL)
-        assertTrue("ring cleared", pumpUntil { machine.ringing.value == null })
-        assertTrue("face finished once queue emptied", pumpUntil { face.isFinishing })
+        assertTrue("ring cleared", app.pumpUntil { machine.ringing.value == null })
+        assertTrue("face finished once queue emptied", app.pumpUntil { face.isFinishing })
         val scheduled = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms
         assertTrue(
             "second alarm snooze fire armed",
             scheduled.any {
-                shadowOf(checkNotNull(it.operation)).savedIntent
-                    .getStringExtra(AlarmScheduler.EXTRA_ALARM_ID) == "second"
+                it.operation?.let(::shadowOf)?.savedIntent?.data?.let { uri ->
+                    uri.scheme == "clock" && uri.host == "alarm" && uri.lastPathSegment == "second"
+                } == true
             },
         )
     }
 
     @Test
     fun alarmQueuedBehindRingingTimerPromotesWhenTimerDismissed() {
-        composeRule.waitForIdle()
+        app.waitForIdle()
         seedAlarm("queued", 8, 15, Repeat.DAILY.name)
-        val service = startClockService()
+        val service = app.startClockService(context)
 
         // Start a 50ms timer and wait for it to ring.
         val timerId = machine.startTimer(durationMs = 50)
-        assertTrue("timer is ringing", pumpUntil { machine.ringing.value?.id == timerId })
+        assertTrue("timer is ringing", app.pumpUntil { machine.ringing.value?.id == timerId })
 
         // Alarm fires while the timer is ringing -> queues behind it.
         fireAlarmOn(service, "queued")
         assertEquals("timer still holds the ringing slot", timerId, machine.ringing.value?.id)
 
-        val face = launchRingingFace()
-        assertTrue("timer any-key hint shown", pumpUntil { present(str(R.string.ringing_any_key_dismiss)) })
+        val face = RingingActivityRobot.launch(app)
+        assertTrue("timer any-key hint shown", face.awaitAnyKeyHint())
 
         // Any key dismisses the timer and promotes the queued alarm.
         face.dispatchKey(KeyEvent.KEYCODE_5)
-        assertTrue("queued alarm promoted", pumpUntil { machine.ringing.value?.id == "queued" })
-        assertTrue("face switched to alarm 08:15", pumpUntil { present("08:15") })
-        assertTrue("Snooze hint now shown", present(str(R.string.ringing_action_snooze)))
+        assertTrue("queued alarm promoted", app.pumpUntil { machine.ringing.value?.id == "queued" })
+        assertTrue("face switched to alarm 08:15", face.awaitAlarmTime("08:15"))
+        assertTrue("Snooze hint now shown", face.showsSnoozeHint())
         assertFalse("face stays open for promoted alarm", face.isFinishing)
 
         // Dismiss the promoted alarm.
         face.dispatchKey(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue("ring cleared", pumpUntil { machine.ringing.value == null })
-        assertTrue("face finished", pumpUntil { face.isFinishing })
+        assertTrue("ring cleared", app.pumpUntil { machine.ringing.value == null })
+        assertTrue("face finished", app.pumpUntil { face.isFinishing })
     }
 
     // -- RingingActivity key guards --------------------------------------------
 
     @Test
     fun ringingAlarmConsumesUnmappedKeysWithoutDismissingOrSnoozing() {
-        composeRule.waitForIdle()
+        app.waitForIdle()
         seedAlarm("guard", 9, 0, Repeat.DAILY.name)
         machine.ring("guard")
-        assertTrue(pumpUntil { machine.ringing.value?.id == "guard" })
+        assertTrue(app.pumpUntil { machine.ringing.value?.id == "guard" })
 
-        val face = launchRingingFace()
-        assertTrue(pumpUntil { present("09:00") })
+        val face = RingingActivityRobot.launch(app)
+        assertTrue(face.awaitAlarmTime("09:00"))
 
         val unmapped = listOf(
             KeyEvent.KEYCODE_DPAD_UP,
@@ -213,7 +172,7 @@ class RingingQueueAndServiceFlowTest {
             val consumed = face.dispatchKey(keyCode)
             assertTrue("keyCode $keyCode must be consumed while ringing", consumed)
         }
-        settle()
+        app.settle()
 
         assertEquals("alarm is still ringing", "guard", machine.ringing.value?.id)
         assertFalse("face did not finish", face.isFinishing)
@@ -221,21 +180,21 @@ class RingingQueueAndServiceFlowTest {
 
     @Test
     fun heldOkOnQueuedAlarmsDismissesOnlyTheFirstAlarm() {
-        composeRule.waitForIdle()
+        app.waitForIdle()
         seedAlarm("first", 6, 0, Repeat.DAILY.name)
         seedAlarm("second", 7, 30, Repeat.DAILY.name)
         machine.ring("first")
         machine.ring("second")
-        assertTrue(pumpUntil { machine.ringing.value?.id == "first" })
+        assertTrue(app.pumpUntil { machine.ringing.value?.id == "first" })
 
-        val face = launchRingingFace()
-        assertTrue(pumpUntil { present("06:00") })
+        val face = RingingActivityRobot.launch(app)
+        assertTrue(face.awaitAlarmTime("06:00"))
 
         // Held OK sends DOWN(0), DOWN(1..3), UP(3). Repeat downs must be ignored
         // so the newly promoted second alarm is NOT immediately dismissed.
-        face.dispatchHeldKey(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 3) { pump() }
+        face.dispatchHeldKey(KeyEvent.KEYCODE_DPAD_CENTER, repeats = 3) { app.pump() }
 
-        assertTrue("second alarm is now ringing", pumpUntil { machine.ringing.value?.id == "second" })
+        assertTrue("second alarm is now ringing", app.pumpUntil { machine.ringing.value?.id == "second" })
         assertEquals("held OK did not dismiss the queued second alarm", "second", machine.ringing.value?.id)
         assertFalse("face stays open for the second alarm", face.isFinishing)
     }
@@ -245,51 +204,48 @@ class RingingQueueAndServiceFlowTest {
     @Test
     @Config(qualifiers = "w360dp-h800dp")
     fun ringingActivityHintBarClicksSnoozeAndDismissAlarmAndDismissTimer() {
-        composeRule.waitForIdle()
+        app.waitForIdle()
         seedAlarm("touch", 7, 45, Repeat.DAILY.name)
 
         // 1. Tap Snooze on ringing alarm.
         machine.ring("touch")
-        assertTrue(pumpUntil { machine.ringing.value?.id == "touch" })
-        val snoozeController = Robolectric.buildActivity(RingingActivity::class.java).setup()
-        assertTrue(pumpUntil { present(str(R.string.ringing_action_snooze)) })
-        composeRule.onNodeWithText(str(R.string.ringing_action_snooze)).performClick()
-        settle()
-        assertTrue("tapping Snooze cleared the ring", pumpUntil { machine.ringing.value == null })
-        assertTrue("snooze face finished", pumpUntil { snoozeController.get().isFinishing })
-        snoozeController.pause().stop().destroy()
-        settle()
+        assertTrue(app.pumpUntil { machine.ringing.value?.id == "touch" })
+        val snoozeFace = RingingActivityRobot.launch(app)
+        assertTrue(snoozeFace.awaitSnoozeHint())
+        snoozeFace.tapSnooze()
+        assertTrue("tapping Snooze cleared the ring", app.pumpUntil { machine.ringing.value == null })
+        assertTrue("snooze face finished", app.pumpUntil { snoozeFace.isFinishing })
+        snoozeFace.destroy()
+        app.settle()
 
         // 2. Tap Dismiss on ringing alarm.
         machine.ring("touch")
-        assertTrue(pumpUntil { machine.ringing.value?.id == "touch" })
-        val dismissController = Robolectric.buildActivity(RingingActivity::class.java).setup()
-        assertTrue(pumpUntil { present(str(R.string.ringing_action_dismiss)) })
-        composeRule.onNodeWithText(str(R.string.ringing_action_dismiss)).performClick()
-        settle()
-        assertTrue("tapping Dismiss cleared the ring", pumpUntil { machine.ringing.value == null })
-        assertTrue("dismiss face finished", pumpUntil { dismissController.get().isFinishing })
-        dismissController.pause().stop().destroy()
-        settle()
+        assertTrue(app.pumpUntil { machine.ringing.value?.id == "touch" })
+        val dismissFace = RingingActivityRobot.launch(app)
+        assertTrue(dismissFace.awaitDismissHint())
+        dismissFace.tapDismiss()
+        assertTrue("tapping Dismiss cleared the ring", app.pumpUntil { machine.ringing.value == null })
+        assertTrue("dismiss face finished", app.pumpUntil { dismissFace.isFinishing })
+        dismissFace.destroy()
+        app.settle()
 
         // 3. Tap any-key hint on ringing timer.
         val timerId = machine.startTimer(durationMs = 50)
-        assertTrue(pumpUntil { machine.ringing.value?.id == timerId })
-        val timerController = Robolectric.buildActivity(RingingActivity::class.java).setup()
-        assertTrue(pumpUntil { present(str(R.string.ringing_any_key_dismiss)) })
-        composeRule.onNodeWithText(str(R.string.ringing_any_key_dismiss)).performClick()
-        settle()
-        assertTrue("tapping timer hint dismissed timer", pumpUntil { machine.ringing.value == null })
-        assertTrue("timer face finished", pumpUntil { timerController.get().isFinishing })
-        timerController.pause().stop().destroy()
+        assertTrue(app.pumpUntil { machine.ringing.value?.id == timerId })
+        val timerFace = RingingActivityRobot.launch(app)
+        assertTrue(timerFace.awaitAnyKeyHint())
+        timerFace.tapAnyKeyHint()
+        assertTrue("tapping timer hint dismissed timer", app.pumpUntil { machine.ringing.value == null })
+        assertTrue("timer face finished", app.pumpUntil { timerFace.isFinishing })
+        timerFace.destroy()
     }
 
     // -- ClockService ACTION_FIRE_TIMER delivery -------------------------------
 
     @Test
     fun serviceFireTimerIntentPromotesExpiredTimerToRinging() {
-        composeRule.waitForIdle()
-        val service = startClockService()
+        app.waitForIdle()
+        val service = app.startClockService(context)
         val timerId = machine.startTimer(durationMs = 50)
 
         val fireTimerIntent = Intent(context, ClockService::class.java)
@@ -298,11 +254,11 @@ class RingingQueueAndServiceFlowTest {
 
         assertTrue(
             "expired timer promoted to ringing",
-            pumpUntil { machine.ringing.value?.id == timerId && machine.ringing.value?.isAlarm == false },
+            app.pumpUntil { machine.ringing.value?.id == timerId && machine.ringing.value?.isAlarm == false },
         )
         assertTrue(
             "service foregrounded the ringing notification",
-            pumpUntil { shadowOf(service).lastForegroundNotificationId == Notifications.ID_RINGING },
+            app.pumpUntil { shadowOf(service).lastForegroundNotificationId == Notifications.ID_RINGING },
         )
         assertNotNull(shadowOf(service).lastForegroundNotification)
     }

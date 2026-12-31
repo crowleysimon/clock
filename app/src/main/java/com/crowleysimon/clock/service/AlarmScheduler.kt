@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import com.crowleysimon.clock.alarm.AlarmRules
 import com.crowleysimon.clock.alarm.Repeat
 import com.crowleysimon.clock.data.AlarmEntity
@@ -14,114 +15,152 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
-/**
- * Keeps AlarmManager in step with the alarm store: one pending intent per
- * alarm (request code = the alarm id's hash), firing into ClockService with
- * FIRE_ALARM + the alarm id, plus one timer-expiry intent at the earliest
- * running timer's end. Exact while the platform permits exact alarms
- * (`USE_EXACT_ALARM` is install-granted; devices that still deny it fall back
- * to `setWindow`) — never crash, still schedule (Review Focus 5).
- */
+interface AlarmGateway {
+    fun cancel(operation: PendingIntent)
+    fun canScheduleExact(): Boolean
+    fun schedule(type: Int, triggerAt: Long, windowMs: Long, operation: PendingIntent, exact: Boolean)
+}
+
+class AndroidAlarmGateway(private val manager: AlarmManager) : AlarmGateway {
+    override fun cancel(operation: PendingIntent) = manager.cancel(operation)
+    override fun canScheduleExact(): Boolean = manager.canScheduleExactAlarms()
+    override fun schedule(type: Int, triggerAt: Long, windowMs: Long, operation: PendingIntent, exact: Boolean) {
+        if (exact) manager.setExactAndAllowWhileIdle(type, triggerAt, operation)
+        else manager.setWindow(type, triggerAt, windowMs, operation)
+    }
+}
+
+/** Idempotent, per-alarm AlarmManager operations. Identities include the ID URI. */
 class AlarmScheduler(
     private val context: Context,
-    private val alarmManager: AlarmManager,
+    alarmManager: AlarmManager,
     private val repository: AlarmRepository,
     private val clock: Clock,
+    private val gateway: AlarmGateway = AndroidAlarmGateway(alarmManager),
 ) {
-    /**
-     * (Re)schedules every enabled alarm after cancelling all pending fires.
-     * [snoozeUntil] entries survive this wholesale re-arm: a pending snooze
-     * always takes precedence over the alarm's ordinary next fire (a snoozed
-     * ONCE alarm that was disabled at fire time still rings at its snooze time).
-     */
+    /** Legacy direct API retained for receivers/tests; no pre-emptive cancel-all. */
     suspend fun scheduleAll(snoozeUntil: Map<String, Long> = emptyMap(), zone: ZoneId = clock.zone) {
         val now = ZonedDateTime.ofInstant(Instant.ofEpochMilli(clock.millis()), zone)
-        val alarms = repository.snapshot()
-        for (alarm in alarms) {
-            alarmManager.cancel(firePendingIntent(alarm.id))
-        }
-        for (alarm in alarms) {
-            val snoozedAt = snoozeUntil[alarm.id]
-            val fireAt = when {
-                snoozedAt != null -> snoozedAt
-                alarm.enabled -> AlarmRules.nextFire(alarm.hour, alarm.minute, alarm.repeatValue(), now) ?: continue
-                else -> continue
-            }
-            scheduleFire(alarm.id, fireAt)
+        for (alarm in repository.snapshot()) {
+            val snoozedAt = snoozeUntil[alarm.id]?.takeIf { it > clock.millis() }
+            val fireAt = snoozedAt ?: if (alarm.enabled) {
+                AlarmRules.nextFire(alarm.hour, alarm.minute, alarm.repeatValue(), now)
+            } else null
+            if (fireAt != null) scheduleFire(alarm.id, fireAt) else cancel(alarm.id)
         }
     }
 
-    /** Re-arms one alarm's pending intent at an absolute epoch (a snooze). */
-    fun scheduleSnooze(alarmId: String, fireAtEpoch: Long) {
-        scheduleFire(alarmId, fireAtEpoch)
+    /** Apply a single desired row. Enabled fires replace in place, never cancel first. */
+    fun apply(alarmId: String, alarm: AlarmEntity?, snoozedAt: Long?, zone: ZoneId?) {
+        if (alarm == null) {
+            cancel(alarmId)
+        } else {
+            scheduleAllRow(alarm, snoozedAt, zone ?: clock.zone)
+        }
     }
 
-    /**
-     * Replaces the single timer-expiry fire with [timer]'s end, or clears it
-     * when no timer remains. The machine always passes its earliest active
-     * timer, so one pending intent covers the whole list.
-     */
+    private fun scheduleAllRow(alarm: AlarmEntity, snoozedAt: Long?, zone: ZoneId) {
+        // Cancel the identity used by old app versions during migration. New
+        // identities differ by data URI even when their String hashes collide.
+        cancelLegacy(alarm.id)
+        val fireAt = snoozedAt ?: if (alarm.enabled) {
+            AlarmRules.nextFire(
+                alarm.hour,
+                alarm.minute,
+                alarm.repeatValue(),
+                ZonedDateTime.ofInstant(Instant.ofEpochMilli(clock.millis()), zone),
+            )
+        } else null
+        if (fireAt != null) scheduleFire(alarm.id, fireAt) else cancel(alarm.id)
+    }
+
+    fun scheduleSnooze(alarmId: String, fireAtEpoch: Long) = scheduleFire(alarmId, fireAtEpoch)
+
     fun scheduleTimer(timer: TimerState?) {
         val operation = timerPendingIntent()
-        alarmManager.cancel(operation)
+        gateway.cancel(operation)
         if (timer != null) {
-            scheduleFire(operation, timer.endsAt)
+            val elapsed = timer.endsAtElapsed
+            scheduleFire(
+                operation,
+                timer.endsAt,
+                if (elapsed != null) AlarmManager.ELAPSED_REALTIME_WAKEUP else AlarmManager.RTC_WAKEUP,
+                elapsed,
+            )
         }
     }
 
-    suspend fun cancel(alarmId: String) {
-        alarmManager.cancel(firePendingIntent(alarmId))
+    fun cancel(alarmId: String) {
+        gateway.cancel(firePendingIntent(alarmId))
+        cancelLegacy(alarmId)
     }
 
     suspend fun cancelAll() {
-        for (alarm in repository.snapshot()) {
-            alarmManager.cancel(firePendingIntent(alarm.id))
-        }
+        for (alarm in repository.snapshot()) cancel(alarm.id)
     }
 
-    fun canScheduleExactAlarms(): Boolean = alarmManager.canScheduleExactAlarms()
+    fun canScheduleExactAlarms(): Boolean = gateway.canScheduleExact()
+    fun nowMillis(): Long = clock.millis()
 
-    private fun scheduleFire(alarmId: String, fireAtEpoch: Long) {
-        scheduleFire(firePendingIntent(alarmId), fireAtEpoch)
-    }
+    private fun scheduleFire(alarmId: String, fireAtEpoch: Long) = scheduleFire(firePendingIntent(alarmId), fireAtEpoch)
 
-    private fun scheduleFire(operation: PendingIntent, fireAtEpoch: Long) {
-        if (alarmManager.canScheduleExactAlarms()) {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, fireAtEpoch, operation)
-        } else {
-            alarmManager.setWindow(AlarmManager.RTC_WAKEUP, fireAtEpoch, WINDOW_LENGTH_MS, operation)
-        }
+    private fun scheduleFire(
+        operation: PendingIntent,
+        triggerAt: Long,
+        type: Int = AlarmManager.RTC_WAKEUP,
+        monoTriggerAt: Long? = null,
+    ) {
+        gateway.schedule(
+            type = type,
+            triggerAt = monoTriggerAt ?: triggerAt,
+            windowMs = WINDOW_LENGTH_MS,
+            operation = operation,
+            exact = gateway.canScheduleExact(),
+        )
     }
 
     private fun firePendingIntent(alarmId: String): PendingIntent =
         PendingIntent.getForegroundService(
             context,
             alarmId.hashCode(),
-            Intent(context, ClockService::class.java)
-                .setAction(ACTION_FIRE_ALARM)
-                .putExtra(EXTRA_ALARM_ID, alarmId),
+            fireIntent(alarmId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-    private fun timerPendingIntent(): PendingIntent =
-        PendingIntent.getForegroundService(
-            context,
-            TIMER_REQUEST_CODE,
-            Intent(context, ClockService::class.java).setAction(ACTION_FIRE_TIMER),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+    private fun fireIntent(alarmId: String): Intent = Intent(context, ClockService::class.java)
+        .setAction(ACTION_FIRE_ALARM)
+        // PendingIntent identity ignores extras, but includes this encoded URI.
+        .setData(Uri.Builder().scheme("clock").authority("alarm").appendPath(alarmId).build())
+        .putExtra(EXTRA_ALARM_ID, alarmId)
 
-    private fun AlarmEntity.repeatValue(): Repeat =
-        Repeat.entries.firstOrNull { it.name == repeat } ?: Repeat.ONCE
+    private fun cancelLegacy(alarmId: String) {
+        val legacy = Intent(context, ClockService::class.java)
+            .setAction(ACTION_FIRE_ALARM)
+            .putExtra(EXTRA_ALARM_ID, alarmId)
+        gateway.cancel(
+            PendingIntent.getForegroundService(
+                context,
+                alarmId.hashCode(),
+                legacy,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ),
+        )
+    }
+
+    private fun timerPendingIntent(): PendingIntent = PendingIntent.getForegroundService(
+        context,
+        TIMER_REQUEST_CODE,
+        Intent(context, ClockService::class.java).setAction(ACTION_FIRE_TIMER),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    private fun AlarmEntity.repeatValue(): Repeat = Repeat.entries.firstOrNull { it.name == repeat } ?: Repeat.ONCE
 
     companion object {
         const val ACTION_FIRE_ALARM = "com.crowleysimon.clock.action.FIRE_ALARM"
         const val EXTRA_ALARM_ID = "com.crowleysimon.clock.extra.ALARM_ID"
         const val ACTION_FIRE_TIMER = "com.crowleysimon.clock.action.FIRE_TIMER"
-
-        /** Inexact fallback: anywhere within ten minutes of the intended fire. */
         const val WINDOW_LENGTH_MS = 10 * 60_000L
-
         private const val TIMER_REQUEST_CODE = 0x74696d65
     }
 }

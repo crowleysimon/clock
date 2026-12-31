@@ -98,19 +98,22 @@ class ServiceHarnessTest {
     }
 
     @Test
-    fun `the next expired timer takes over after a dismissal`() {
+    fun `dismissal closes coalesced expired timers without replaying each one`() {
         machine.startTimer(durationMs = 60_000)
         val second = machine.startTimer(durationMs = 30_000)
         clock.nowMillis = 70_000
-        pumpUntil { machine.ringing.value != null }
+        assertTrue(pumpUntil { machine.ringing.value != null })
         val firstRinging = machine.ringing.value!!.id
 
         machine.dismissRinging()
 
-        assertTrue(pumpUntil { machine.ringing.value?.id == second })
-        assertFalse("the first timer is gone", machine.timers.value.any { it.id == firstRinging })
-        assertTrue(machine.timers.value.any { it.id == second })
-        assertEquals(2, ringer.starts)
+        assertTrue(
+            "both expired rows close with the coalesced ring: ${machine.timers.value}",
+            pumpUntil { machine.ringing.value == null && machine.timers.value.isEmpty() },
+        )
+        assertFalse(machine.timers.value.any { it.id == firstRinging || it.id == second })
+        assertEquals("the expired group rings only once", 1, ringer.starts)
+        assertEquals(1, ringer.stops)
     }
 
     @Test

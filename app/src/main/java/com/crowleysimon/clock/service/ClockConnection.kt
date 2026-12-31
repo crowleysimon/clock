@@ -8,7 +8,10 @@ import android.provider.Settings
 import com.crowleysimon.clock.data.AlarmEntity
 import com.crowleysimon.clock.settings.HintBarStyle
 import com.crowleysimon.clock.settings.ThemeMode
+import com.crowleysimon.clock.stopwatch.StopwatchRules
 import com.crowleysimon.clock.stopwatch.StopwatchState
+import com.crowleysimon.clock.timer.DurationClock
+import com.crowleysimon.clock.timer.TimerRules
 import com.crowleysimon.clock.timer.TimerState
 import kotlinx.coroutines.flow.StateFlow
 
@@ -24,6 +27,7 @@ class ClockConnection(
         serviceContext.startForegroundService(Intent(serviceContext, ClockService::class.java))
     },
     private val launchActivity: (Intent) -> Unit = { intent -> context.startActivity(intent) },
+    private val durations: DurationClock = machine.durations,
 ) {
     val timers: StateFlow<List<TimerState>> = machine.timers
     val stopwatch: StateFlow<StopwatchState> = machine.stopwatch
@@ -36,6 +40,20 @@ class ClockConnection(
     val hintBarStyle: StateFlow<HintBarStyle> = machine.hintBarStyle
     val themeMode: StateFlow<ThemeMode> = machine.themeMode
     val hasAppearanceOverride: StateFlow<Boolean> = machine.hasAppearanceOverride
+    val scheduleHealth: StateFlow<ScheduleHealth> = machine.scheduleHealth
+
+    /** Correct time domain for TimerRules/StopwatchRules on this device. */
+    fun durationNowMs(): Long = durations.elapsedMillis()
+
+    fun remainingMs(timer: TimerState, elapsedNowMs: Long): Long = TimerRules.remaining(
+        timer,
+        if (timer.endsAtElapsed == null) durations.wallMillis() else elapsedNowMs,
+    )
+
+    fun stopwatchElapsedMs(stopwatch: StopwatchState, elapsedNowMs: Long): Long = StopwatchRules.elapsed(
+        stopwatch,
+        if (stopwatch.startedAtElapsed == null) durations.wallMillis() else elapsedNowMs,
+    )
 
     fun newAlarm(): AlarmEntity = machine.newAlarm()
 
@@ -54,6 +72,7 @@ class ClockConnection(
     fun clearAppearanceOverrides() = machine.clearAppearanceOverrides()
 
     fun canScheduleExactAlarms(): Boolean = machine.canScheduleExactAlarms()
+    fun retryScheduling() = machine.retryScheduling()
 
     /** The exact-alarm grant row's OK: jumps to the system grant screen, with safe fallback. */
     fun requestExactAlarmsGrant() {

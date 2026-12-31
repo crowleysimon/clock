@@ -56,6 +56,7 @@ fun SettingsScreen(
     val hintBarStyle by connection.hintBarStyle.collectAsStateWithLifecycle()
     val themeMode by connection.themeMode.collectAsStateWithLifecycle()
     val hasAppearanceOverride by connection.hasAppearanceOverride.collectAsStateWithLifecycle()
+    val scheduleHealth by connection.scheduleHealth.collectAsStateWithLifecycle()
     var selected by rememberSaveable { mutableIntStateOf(0) }
     var exactGranted by remember { mutableStateOf(connection.canScheduleExactAlarms()) }
     var notificationsGranted by remember { mutableStateOf(connection.notificationsGranted()) }
@@ -174,6 +175,15 @@ fun SettingsScreen(
                 action = { navigator.push(Screen.Licences) },
             ),
         )
+        if (scheduleHealth.failed) {
+            add(
+                SettingsRow(
+                    key = "retry_scheduling",
+                    text = stringResource(R.string.settings_retry_scheduling),
+                    action = { connection.retryScheduling() },
+                ),
+            )
+        }
         if (hasAppearanceOverride) {
             add(
                 SettingsRow(

@@ -83,9 +83,27 @@ class RingingActivityRenderTest {
         }
     }
 
+    /**
+     * A direct request still names a real row, just as the AlarmManager intent
+     * does. Waiting for authority past the durable write avoids exposing an
+     * activity before asynchronous startup recovery has completed.
+     */
+    private fun ringAlarm() {
+        runBlocking {
+            if (dao.findById("morning") == null) {
+                dao.upsert(AlarmEntity("morning", 7, 30, Repeat.DAILY.name, true, 0, 0))
+            }
+        }
+        machine.ring("morning")
+        composeRule.waitUntil(timeoutMillis = 10_000) {
+            ShadowLooper.idleMainLooper()
+            machine.ringing.value?.id == "morning"
+        }
+    }
+
     @Test
     fun `a ringing alarm shows the headline, the Alarm label and snooze and dismiss hints`() {
-        machine.ring("morning")
+        ringAlarm()
 
         Robolectric.buildActivity(RingingActivity::class.java).setup()
 
@@ -112,7 +130,7 @@ class RingingActivityRenderTest {
                 ),
             )
         }
-        machine.ring("morning")
+        ringAlarm()
 
         Robolectric.buildActivity(RingingActivity::class.java).setup()
 
@@ -155,7 +173,7 @@ class RingingActivityRenderTest {
     @Test
     @Config(qualifiers = "w640dp-h960dp")
     fun theRingingTitleSitsInTheMiddleHalfOfATallFace() {
-        machine.ring("morning")
+        ringAlarm()
 
         Robolectric.buildActivity(RingingActivity::class.java).setup()
 
@@ -175,7 +193,7 @@ class RingingActivityRenderTest {
 
     @Test
     fun `Call on a ringing alarm snoozes it and clears the ring`() {
-        machine.ring("morning")
+        ringAlarm()
         val activity = Robolectric.buildActivity(RingingActivity::class.java).setup()
 
         activity.get().dispatchKey(KeyEvent.KEYCODE_CALL)
@@ -191,7 +209,7 @@ class RingingActivityRenderTest {
 
     @Test
     fun `OK on a ringing alarm dismisses it and leaves the alarm disabled-free`() {
-        machine.ring("morning")
+        ringAlarm()
         val activity = Robolectric.buildActivity(RingingActivity::class.java).setup()
 
         activity.get().dispatchKey(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -233,7 +251,7 @@ class RingingActivityRenderTest {
     @Test
     fun `the ringing face follows the hint bar style setting`() {
         runBlocking { settings.setHintBarStyle(HintBarStyle.OFF) }
-        machine.ring("morning")
+        ringAlarm()
 
         Robolectric.buildActivity(RingingActivity::class.java).setup()
 

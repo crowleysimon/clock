@@ -17,7 +17,6 @@ import com.crowleysimon.clock.timer.TimerRules
 import com.crowleysimon.clock.timer.TimerState
 import com.crowleysimon.clock.timer.TimerStore
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,6 +50,7 @@ class TimerPersistenceHarnessTest {
     private lateinit var dataStore: DataStore<Preferences>
     private lateinit var store: TimerStore
     private lateinit var scheduler: AlarmScheduler
+    private lateinit var durationClock: com.crowleysimon.clock.timer.DurationClock
     private val machineScopes = mutableListOf<CoroutineScope>()
 
     @Before
@@ -60,6 +60,7 @@ class TimerPersistenceHarnessTest {
         dataStore = PreferenceDataStoreFactory.create(scope = storeScope) {
             context.cacheDir.resolve("timer-store-${UUID.randomUUID()}.preferences_pb")
         }
+        durationClock = com.crowleysimon.clock.timer.DurationClock.forTestClock(clock)
         store = TimerStore(dataStore)
         scheduler = AlarmScheduler(
             context = context,
@@ -85,6 +86,7 @@ class TimerPersistenceHarnessTest {
             tickIntervalMs = 10,
             scheduler = scheduler,
             timerStore = store,
+            durations = durationClock,
         )
     }
 
@@ -96,8 +98,8 @@ class TimerPersistenceHarnessTest {
     private fun pumpUntil(timeoutMs: Long = 5_000, condition: () -> Boolean): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (!condition() && System.currentTimeMillis() < deadline) {
-            // The machine's 10 ms ticker is a delayed Main task, so idle past it.
-            ShadowLooper.idleMainLooper(10, TimeUnit.MILLISECONDS)
+            // Await real DataStore work without advancing a timer to its deadline.
+            ShadowLooper.idleMainLooper()
             Thread.sleep(10)
         }
         return condition()
@@ -121,23 +123,36 @@ class TimerPersistenceHarnessTest {
         val longer = original.startTimer(durationMs = 60_000)
         val shorter = original.startTimer(durationMs = 10_000)
         val expected = listOf(
-            TimerState(id = longer, durationMs = 60_000, endsAt = NOW + 60_000),
-            TimerState(id = shorter, durationMs = 10_000, endsAt = NOW + 10_000),
+            TimerState(
+                id = longer, durationMs = 60_000, endsAt = NOW + 60_000,
+                endsAtElapsed = 60_000, bootId = "test-boot",
+                syncedWallAt = NOW, remainingAtSync = 60_000,
+            ),
+            TimerState(
+                id = shorter, durationMs = 10_000, endsAt = NOW + 10_000,
+                endsAtElapsed = 10_000, bootId = "test-boot",
+                syncedWallAt = NOW, remainingAtSync = 10_000,
+            ),
         )
         assertTrue(
-            "both starts reached the store",
+            "both starts reached the store: ${runBlocking { store.load() }} (expected $expected)",
             pumpUntil { runBlocking { store.load() } == expected },
         )
-        assertEquals("the earliest end is armed", NOW + 10_000, timerFire()?.triggerAtTime ?: -1L)
+        assertTrue(
+            "the earliest elapsed-realtime end is armed: ${scheduled().map { listOf(it.type, it.triggerAtTime, it.windowLengthMs) }}",
+            pumpUntil { timerFire()?.triggerAtTime == 10_000L },
+        )
+        assertEquals(AlarmManager.ELAPSED_REALTIME_WAKEUP, timerFire()?.type)
 
         killProcess()
         val restored = newMachine()
 
         assertTrue("both rows come back", pumpUntil { restored.timers.value == expected })
+        assertTrue("restoration has armed the earliest elapsed end", pumpUntil { timerFire()?.triggerAtTime == 10_000L })
         assertEquals(
             "both remaining values are derived from the restored ends",
             listOf(60_000L, 10_000L),
-            restored.timers.value.map { TimerRules.remaining(it, clock.millis()) },
+            restored.timers.value.map { TimerRules.remaining(it, durationClock.elapsedMillis()) },
         )
         assertTrue(
             "the running signal keeps the first row and the count",
@@ -145,9 +160,10 @@ class TimerPersistenceHarnessTest {
                 restored.running.value == RunningInfo(timerRemainingMs = 60_000, timerCount = 2)
             },
         )
-        assertTrue("the earliest end is re-armed", pumpUntil { timerFire()?.triggerAtTime == NOW + 10_000 })
+        assertTrue("the earliest end is re-armed", pumpUntil { timerFire()?.triggerAtTime == 10_000L })
 
         clock.nowMillis = NOW + 10_000
+        restored.timerAlarmFired()
 
         assertTrue(
             "the earliest timer rings when the clock reaches its end",
@@ -158,7 +174,7 @@ class TimerPersistenceHarnessTest {
         )
         assertTrue(
             "with the earliest fire consumed, the next end is armed",
-            pumpUntil { timerFire()?.triggerAtTime == NOW + 60_000 },
+            pumpUntil { timerFire()?.triggerAtTime == 60_000L },
         )
 
         restored.dismissRinging()
@@ -184,7 +200,7 @@ class TimerPersistenceHarnessTest {
         assertTrue("both rows come back", pumpUntil { restored.timers.value.size == 2 })
         assertTrue(
             "the earliest end is armed",
-            pumpUntil { timerFire()?.triggerAtTime == NOW + 10_000 },
+            pumpUntil { timerFire()?.triggerAtTime == 10_000L },
         )
 
         restored.cancelTimer(shorter)
@@ -198,13 +214,13 @@ class TimerPersistenceHarnessTest {
         )
         assertTrue(
             "the cancelled timer's fire is dropped and the next end armed",
-            pumpUntil { timerFire()?.triggerAtTime == NOW + 60_000 },
+            pumpUntil { timerFire()?.triggerAtTime == 60_000L },
         )
         assertTrue(
             "nothing remains armed at the cancelled end",
             scheduled().none {
                 savedIntent(it.operation).action == AlarmScheduler.ACTION_FIRE_TIMER &&
-                    it.triggerAtTime == NOW + 10_000
+                    it.triggerAtTime == 10_000L
             },
         )
     }
@@ -219,7 +235,7 @@ class TimerPersistenceHarnessTest {
             baseMs = 0L,
             startedAt = NOW,
             running = true,
-            laps = listOf(5_000L),
+            laps = listOf(5_000L), startedAtElapsed = 0L, bootId = "test-boot",
         )
         assertTrue(
             "running stopwatch and lap reached the store",

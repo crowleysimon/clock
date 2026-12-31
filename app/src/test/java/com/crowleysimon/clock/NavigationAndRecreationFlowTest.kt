@@ -1,25 +1,22 @@
 package com.crowleysimon.clock
 
-import android.content.Context
-import android.os.Looper
 import android.view.KeyEvent
-import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.alarm.Repeat
 import com.crowleysimon.clock.data.AlarmDao
 import com.crowleysimon.clock.data.AlarmEntity
 import com.crowleysimon.clock.data.AlarmRepository
 import com.crowleysimon.clock.service.ClockStateMachine
-import com.crowleysimon.clock.testing.dispatchKey
+import com.crowleysimon.clock.testing.robots.AlarmsRobot
+import com.crowleysimon.clock.testing.robots.ClockAppRobot
+import com.crowleysimon.clock.testing.robots.HomeRobot
+import com.crowleysimon.clock.testing.robots.SettingsRobot
+import com.crowleysimon.clock.testing.robots.StopwatchRobot
+import com.crowleysimon.clock.testing.robots.TimerEntryRobot
 import com.crowleysimon.clock.ui.nav.HomeTab
 import com.crowleysimon.clock.ui.nav.Screen
 import dagger.hilt.android.testing.HiltAndroidRule
 import dagger.hilt.android.testing.HiltAndroidTest
 import dagger.hilt.android.testing.HiltTestApplication
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -31,7 +28,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -46,7 +42,13 @@ class NavigationAndRecreationFlowTest {
     val hiltRule = HiltAndroidRule(this)
 
     @get:Rule(order = 1)
-    val composeRule = createAndroidComposeRule<MainActivity>()
+    val app = ClockAppRobot(defaultTimeoutMillis = 10_000)
+
+    private val home = HomeRobot(app)
+    private val alarms = AlarmsRobot(app)
+    private val timerEntry = TimerEntryRobot(app)
+    private val stopwatch = StopwatchRobot(app)
+    private val settings = SettingsRobot(app)
 
     @Inject lateinit var dao: AlarmDao
 
@@ -54,58 +56,9 @@ class NavigationAndRecreationFlowTest {
 
     @Inject lateinit var machine: ClockStateMachine
 
-    private val activity get() = composeRule.activity
-
-    private val context: Context get() = ApplicationProvider.getApplicationContext()
-
-    private fun str(id: Int): String = context.getString(id)
-
     @Before
     fun setUp() {
         hiltRule.inject()
-    }
-
-    // -- pumping & input -------------------------------------------------------
-
-    private fun pump(millis: Long = 50) {
-        shadowOf(Looper.getMainLooper()).idleFor(millis, TimeUnit.MILLISECONDS)
-        composeRule.mainClock.advanceTimeBy(millis)
-        composeRule.waitForIdle()
-    }
-
-    private fun settle(frames: Int = 8) {
-        repeat(frames) { pump() }
-    }
-
-    private fun pumpUntil(timeoutMillis: Long = 10_000, condition: () -> Boolean): Boolean {
-        val deadline = System.currentTimeMillis() + timeoutMillis
-        while (!condition() && System.currentTimeMillis() < deadline) {
-            pump()
-            Thread.sleep(5)
-        }
-        return condition()
-    }
-
-    private fun present(text: String, substring: Boolean = false): Boolean =
-        composeRule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
-
-    private fun press(keyCode: Int) {
-        composeRule.runOnUiThread { activity.dispatchKey(keyCode, 0) }
-        settle()
-    }
-
-    private fun pressBackDispatcher() {
-        composeRule.activityRule.scenario.onActivity {
-            it.onBackPressedDispatcher.onBackPressed()
-        }
-        settle()
-    }
-
-    private fun digit(d: Int): Int = KeyEvent.KEYCODE_0 + d
-
-    private fun seedAlarms(vararg alarms: AlarmEntity) {
-        runBlocking { alarms.forEach { dao.upsert(it) } }
-        composeRule.waitForIdle()
     }
 
     private fun alarm(
@@ -120,227 +73,211 @@ class NavigationAndRecreationFlowTest {
 
     @Test
     fun backDispatcherUnwindsSettingsAndLicencesBackToOriginTab() {
-        composeRule.waitForIdle()
-        // Move to Stopwatch tab before opening Settings.
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present(str(R.string.stopwatch_start)) })
+        stopwatch.open(checkAlarmsTab = true)
 
-        press(KeyEvent.KEYCODE_STAR)
-        assertTrue("Settings opened", pumpUntil { present("Snooze length", substring = true) })
+        settings.open()
 
-        press(digit(7)) // Licences
-        assertTrue("Licences opened", pumpUntil { present("Dagger/Hilt", substring = true) })
+        settings.selectRow(7) // Licences
+        assertTrue("Licences opened", settings.awaitLicenceEntry("Dagger/Hilt"))
 
-        pressBackDispatcher()
-        assertTrue("first Back returned to Settings", pumpUntil { present("Snooze length", substring = true) })
-        assertFalse("Licences is gone", present("Dagger/Hilt", substring = true))
+        app.pressBack()
+        assertTrue("first Back returned to Settings", settings.awaitOpen())
+        assertFalse("Licences is gone", settings.showsLicenceEntry("Dagger/Hilt"))
 
-        pressBackDispatcher()
-        assertTrue("second Back returned to Stopwatch tab", pumpUntil { present(str(R.string.stopwatch_start)) })
-        assertEquals(HomeTab.STOPWATCH, activity.navigator.activeTab)
-        assertEquals(Screen.Home, activity.navigator.current)
+        app.pressBack()
+        assertTrue("second Back returned to Stopwatch tab", stopwatch.awaitStartShown())
+        assertEquals(HomeTab.STOPWATCH, app.activeTab)
+        assertEquals(Screen.Home, app.currentScreen)
     }
 
     @Test
     fun backDispatcherUnwindsAlarmEditAndMoreBackToAlarmsTab() {
-        seedAlarms(alarm("dawn", 6, 30, repeat = Repeat.WEEKDAYS.name))
-        composeRule.waitForIdle()
+        alarms.seed(dao, alarm("dawn", 6, 30, repeat = Repeat.WEEKDAYS.name))
 
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue("seeded alarm loaded", pumpUntil { present("1 06:30 Weekdays ✓") })
+        alarms.openTab()
+        assertTrue("seeded alarm loaded", alarms.awaitRow("1 06:30 Weekdays ✓"))
 
-        press(KeyEvent.KEYCODE_STAR)
-        assertTrue("Alarm options opened", pumpUntil { present(str(R.string.alarm_options_title)) })
+        alarms.openMoreMenu()
+        assertTrue("Alarm options opened", alarms.awaitMoreMenuOpen())
 
-        press(KeyEvent.KEYCODE_DPAD_CENTER) // Edit
-        assertTrue("Edit alarm opened", pumpUntil { present(str(R.string.alarm_edit_title)) && present("06:30") })
+        alarms.openEditFromMore()
+        assertTrue("Edit alarm opened", app.pumpUntil { alarms.isEditorTitleShown() && alarms.showsEditorTime("06:30") })
 
-        pressBackDispatcher()
-        assertTrue("Back popped Edit to Alarm options", pumpUntil { present(str(R.string.alarm_options_title)) })
+        app.pressBack()
+        assertTrue("Back popped Edit to Alarm options", alarms.awaitMoreMenuOpen())
 
-        pressBackDispatcher()
-        assertTrue("Back popped Alarm options to Alarms tab", pumpUntil { present("1 06:30 Weekdays ✓") })
-        assertEquals(Screen.Home, activity.navigator.current)
-        assertEquals(HomeTab.ALARMS, activity.navigator.activeTab)
+        app.pressBack()
+        assertTrue("Back popped Alarm options to Alarms tab", alarms.awaitRow("1 06:30 Weekdays ✓"))
+        assertEquals(Screen.Home, app.currentScreen)
+        assertEquals(HomeTab.ALARMS, app.activeTab)
     }
 
     // -- Activity recreation (config change) -----------------------------------
 
     @Test
     fun activeTabSurvivesActivityRecreation() {
-        composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_DPAD_RIGHT) // Alarms
-        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
+        app.waitForIdle()
+        home.openAlarmsTab()
 
-        composeRule.activityRule.scenario.recreate()
-        settle()
-        assertTrue("Alarms tab survived recreation", pumpUntil { present(str(R.string.alarms_empty)) })
-        assertEquals(HomeTab.ALARMS, activity.navigator.activeTab)
+        app.recreate()
+        assertTrue("Alarms tab survived recreation", home.awaitAlarmsTab())
+        assertEquals(HomeTab.ALARMS, app.activeTab)
 
-        press(KeyEvent.KEYCODE_DPAD_RIGHT) // Stopwatch
-        assertTrue(pumpUntil { present(str(R.string.stopwatch_start)) })
+        app.press(KeyEvent.KEYCODE_DPAD_RIGHT) // Stopwatch
+        assertTrue(stopwatch.awaitStartShown())
 
-        composeRule.activityRule.scenario.recreate()
-        settle()
-        assertTrue("Stopwatch tab survived recreation", pumpUntil { present(str(R.string.stopwatch_start)) })
-        assertEquals(HomeTab.STOPWATCH, activity.navigator.activeTab)
+        app.recreate()
+        assertTrue("Stopwatch tab survived recreation", stopwatch.awaitStartShown())
+        assertEquals(HomeTab.STOPWATCH, app.activeTab)
     }
 
     @Test
     fun deepSettingsBackStackSurvivesRecreationAndUnwindsCleanly() {
-        composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_STAR)
-        assertTrue(pumpUntil { present("Snooze length", substring = true) })
-        press(digit(7)) // Licences
-        assertTrue(pumpUntil { present("Dagger/Hilt", substring = true) })
+        settings.open()
+        settings.selectRow(7) // Licences
+        assertTrue(settings.awaitLicenceEntry("Dagger/Hilt"))
 
-        composeRule.activityRule.scenario.recreate()
-        settle()
+        app.recreate()
 
-        assertTrue("Licences survived recreation", pumpUntil { present("Dagger/Hilt", substring = true) })
-        assertEquals(Screen.Licences, activity.navigator.current)
+        assertTrue("Licences survived recreation", settings.awaitLicenceEntry("Dagger/Hilt"))
+        assertEquals(Screen.Licences, app.currentScreen)
 
-        pressBackDispatcher()
-        assertTrue("Back after recreation reaches Settings", pumpUntil { present("Snooze length", substring = true) })
-        assertEquals(Screen.Settings, activity.navigator.current)
+        app.pressBack()
+        assertTrue("Back after recreation reaches Settings", settings.awaitOpen())
+        assertEquals(Screen.Settings, app.currentScreen)
 
-        pressBackDispatcher()
-        assertTrue("second Back reaches Home Timers", pumpUntil { present(str(R.string.home_empty)) })
-        assertEquals(Screen.Home, activity.navigator.current)
+        app.pressBack()
+        assertTrue("second Back reaches Home Timers", home.awaitTimersTab())
+        assertEquals(Screen.Home, app.currentScreen)
     }
 
     @Test
     fun editingExistingAlarmPreservesChangesAcrossRecreationAndSavesToRoom() {
-        seedAlarms(alarm("work", 6, 30, repeat = Repeat.WEEKDAYS.name))
-        composeRule.waitForIdle()
+        alarms.seed(dao, alarm("work", 6, 30, repeat = Repeat.WEEKDAYS.name))
 
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present("1 06:30 Weekdays ✓") })
+        alarms.openTab()
+        assertTrue(alarms.awaitRow("1 06:30 Weekdays ✓"))
 
-        press(KeyEvent.KEYCODE_STAR)
-        assertTrue(pumpUntil { present(str(R.string.alarm_options_title)) })
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue(pumpUntil { present(str(R.string.alarm_edit_title)) && present("06:30") })
+        alarms.openMoreMenu()
+        assertTrue(alarms.awaitMoreMenuOpen())
+        alarms.openEditFromMore()
+        assertTrue(app.pumpUntil { alarms.isEditorTitleShown() && alarms.showsEditorTime("06:30") })
 
         // Replace stored 06:30 with 08:15 and cycle repeat Weekdays -> Weekends.
-        press(KeyEvent.KEYCODE_BACK)
-        assertTrue("seed cleared", pumpUntil { present("0:00") })
-        listOf(0, 8, 1, 5).forEach { press(digit(it)) }
-        assertTrue("08:15 typed", present("08:15"))
-        press(KeyEvent.KEYCODE_DPAD_RIGHT) // Weekdays -> Weekends
-        assertTrue("repeat moved to Weekends", pumpUntil { present(str(R.string.repeat_weekends)) })
+        alarms.typeTime(0, 8, 1, 5)
+        assertTrue("08:15 typed", alarms.showsEditorTime("08:15"))
+        alarms.cycleRepeatNext() // Weekdays -> Weekends
+        assertTrue("repeat moved to Weekends", alarms.awaitRepeat(app.string(R.string.repeat_weekends)))
 
-        composeRule.activityRule.scenario.recreate()
-        settle()
+        app.recreate()
 
-        assertTrue("edited time survived recreation", pumpUntil { present("08:15") })
-        assertTrue("edited repeat survived recreation", pumpUntil { present(str(R.string.repeat_weekends)) })
+        assertTrue("edited time survived recreation", alarms.awaitEditorTime("08:15"))
+        assertTrue("edited repeat survived recreation", alarms.awaitRepeat(app.string(R.string.repeat_weekends)))
 
         // Save after recreation and verify real Room + unwind to Alarms tab.
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        alarms.save()
         assertTrue(
             "saved edit reached Room",
-            pumpUntil {
+            app.pumpUntil {
                 val saved = runBlocking { repository.findById("work") }
                 saved?.hour == 8 && saved.minute == 15 && saved.repeat == Repeat.WEEKENDS.name
             },
         )
-        assertTrue("popped back to Alarm options", pumpUntil { present(str(R.string.alarm_options_title)) })
+        assertTrue("popped back to Alarm options", alarms.awaitMoreMenuOpen())
 
-        pressBackDispatcher()
-        assertTrue("Alarms tab reflects updated row", pumpUntil { present("1 08:15 Weekends ✓") })
+        app.pressBack()
+        assertTrue("Alarms tab reflects updated row", alarms.awaitRow("1 08:15 Weekends ✓"))
     }
 
     @Test
     fun timerEntryDigitsSurviveRecreationAndOkStartsRealTimer() {
-        composeRule.waitForIdle()
-        press(KeyEvent.KEYCODE_CALL)
-        assertTrue(pumpUntil { present("0:00") })
+        app.waitForIdle()
+        timerEntry.openViaCall()
 
-        listOf(1, 2, 5).forEach { press(digit(it)) } // 1:25 = 85s
-        assertTrue("125 grouped as 1:25", present("1:25"))
+        timerEntry.typeDigits(1, 2, 5) // 1:25 = 85s
+        assertTrue("125 grouped as 1:25", timerEntry.showsDuration("1:25"))
 
-        composeRule.activityRule.scenario.recreate()
-        settle()
+        app.recreate()
 
-        assertTrue("typed duration survived recreation", pumpUntil { present("1:25") })
-        assertEquals(Screen.TimerEntry, activity.navigator.current)
+        assertTrue("typed duration survived recreation", timerEntry.awaitDuration("1:25"))
+        assertEquals(Screen.TimerEntry, app.currentScreen)
 
-        press(KeyEvent.KEYCODE_DPAD_CENTER)
-        assertTrue("timer started in real machine", pumpUntil { machine.timers.value.size == 1 })
+        timerEntry.confirm()
+        assertTrue("timer started in real machine", app.pumpUntil { machine.timers.value.size == 1 })
         assertEquals(85_000L, machine.timers.value.single().durationMs)
-        assertTrue("returned to Timers tab", pumpUntil { present("Timer · ", substring = true) })
+        assertTrue("returned to Timers tab", home.awaitTimerRow())
     }
 
     // -- focus memory & clamping -----------------------------------------------
 
     @Test
     fun alarmsTabFocusMemorySurvivesTabRoundTripAndClampsAfterDeletingLastAlarm() {
-        seedAlarms(
+        alarms.seed(
+            dao,
             alarm("a1", 6, 0),
             alarm("a2", 8, 0),
             alarm("a3", 12, 0),
         )
-        composeRule.waitForIdle()
 
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present("1 06:00 Daily ✓") && present("3 12:00 Daily ✓") })
+        alarms.openTab()
+        assertTrue(app.pumpUntil { alarms.hasRow("1 06:00 Daily ✓") && alarms.hasRow("3 12:00 Daily ✓") })
 
         // Move focus from first alarm (06:00) down twice to third alarm (12:00).
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
-        press(KeyEvent.KEYCODE_DPAD_DOWN)
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN)
+        app.press(KeyEvent.KEYCODE_DPAD_DOWN)
 
         // Leave to Stopwatch and return to Alarms.
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present(str(R.string.stopwatch_start)) })
-        press(KeyEvent.KEYCODE_DPAD_LEFT)
-        assertTrue(pumpUntil { present("3 12:00 Daily ✓") })
+        app.press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue(stopwatch.awaitStartShown())
+        app.press(KeyEvent.KEYCODE_DPAD_LEFT)
+        assertTrue(alarms.awaitRow("3 12:00 Daily ✓"))
 
         // `*` must open More for the remembered 12:00 alarm.
-        press(KeyEvent.KEYCODE_STAR)
+        alarms.openMoreMenu()
         assertTrue(
             "More opened for remembered 12:00 alarm",
-            pumpUntil { present(str(R.string.alarm_options_title)) && present("12:00", substring = true) },
+            app.pumpUntil { alarms.isMoreMenuOpen() && alarms.showsMoreSubtitle("12:00") },
         )
 
         // Delete 12:00 and return to Alarms tab.
-        press(digit(2)) // Delete
-        assertTrue(pumpUntil { present(str(R.string.alarm_delete_title)) })
-        composeRule.onNodeWithText(str(R.string.alarm_delete_confirm)).performClick()
-        settle()
+        alarms.requestDeleteByDigit()
+        assertTrue(alarms.awaitDeleteDialog())
+        alarms.confirmDelete()
 
-        assertTrue("a3 deleted from Room", pumpUntil { runBlocking { repository.findById("a3") } == null })
+        assertTrue("a3 deleted from Room", app.pumpUntil { runBlocking { repository.findById("a3") } == null })
         assertTrue(
             "returned to Alarms tab with a3 removed from UI",
-            pumpUntil { present("2 08:00 Daily ✓") && !present("3 12:00 Daily ✓") },
+            app.pumpUntil { alarms.hasRow("2 08:00 Daily ✓") && !alarms.hasRow("3 12:00 Daily ✓") },
         )
-        settle()
+        app.settle()
         assertNull(runBlocking { repository.findById("a3") })
 
         // Focus must clamp to the new last alarm (08:00), verified via `*`.
-        press(KeyEvent.KEYCODE_STAR)
+        alarms.openMoreMenu()
         assertTrue(
             "clamped focus now targets 08:00",
-            pumpUntil { present(str(R.string.alarm_options_title)) && present("08:00", substring = true) },
+            app.pumpUntil { alarms.isMoreMenuOpen() && alarms.showsMoreSubtitle("08:00") },
         )
     }
 
     @Test
-    fun emptyAlarmsTabOpensSettingsOnStarAndEditorOnCall() {
-        composeRule.waitForIdle()
+    fun alarmsTabLeadingNewAlarmRowOpensSettingsOnStarAndEditorOnOk() {
+        alarms.seed(dao, alarm("a1", 6, 0))
 
-        press(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(pumpUntil { present(str(R.string.alarms_empty)) })
-        assertTrue("hint bar advertises Settings on empty Alarms tab", pumpUntil { present(str(R.string.hint_settings)) })
+        alarms.openTab()
+        assertTrue(alarms.awaitRow("1 06:00 Daily ✓"))
 
-        press(KeyEvent.KEYCODE_STAR)
-        assertTrue("Settings opened", pumpUntil { present("Snooze length", substring = true) })
-        pressBackDispatcher()
-        assertTrue("returned to empty Alarms tab", pumpUntil { present(str(R.string.alarms_empty)) })
+        // Move up from first alarm onto the leading "New alarm" row.
+        app.press(KeyEvent.KEYCODE_DPAD_UP)
+        assertTrue("hint bar switches to Settings on New alarm row", home.awaitSettingsHint())
 
-        press(KeyEvent.KEYCODE_CALL)
-        assertTrue("New alarm editor opened", pumpUntil { present(str(R.string.alarm_new_title)) && present("07:00") })
+        // `*` on the New alarm row delegates to Home's Settings, not AlarmMore.
+        settings.open()
+        app.pressBack()
+        assertTrue("returned to Alarms tab", alarms.awaitRow("1 06:00 Daily ✓"))
+
+        // Focus is still on the leading New alarm row; OK pushes New alarm editor.
+        app.press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertTrue("New alarm editor opened", app.pumpUntil { alarms.isEditorTitleShown() && alarms.showsEditorTime("07:00") })
     }
 }
