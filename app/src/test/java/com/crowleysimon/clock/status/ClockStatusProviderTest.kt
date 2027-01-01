@@ -52,7 +52,6 @@ class ClockStatusProviderTest {
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
         assertEquals("com.crowleysimon.clock.debug", context.packageName)
-        println("S1_RUNTIME_PACKAGE_CONTROL=${context.packageName}")
         assertEquals("com.crowleysimon.clock.debug.status", debugAuthority())
         provider = Robolectric.buildContentProvider(ClockStatusProvider::class.java)
             .create(debugAuthority())
@@ -70,7 +69,7 @@ class ClockStatusProviderTest {
 
         context.contentResolver.query(uri, FamilyStatusContract.Clock.PROJECTION, null, null, null)!!.use {
             val first = it.moveToFirst()
-            println("S1_DEBUG_RESOLVER_QUERY uri=$uri count=${it.count} moveToFirst=$first")
+            assertEquals(uri, it.notificationUri)
             assertArrayEquals(FamilyStatusContract.Clock.PROJECTION, it.columnNames)
             assertEquals(1, it.count)
             assertTrue(first)
@@ -79,6 +78,11 @@ class ClockStatusProviderTest {
             assertEquals(snapshot.targetEpochMs, it.getLong(2))
             assertEquals(snapshot.label, it.getString(3))
         }
+        assertEquals(
+            "vnd.android.cursor.item/vnd.com.crowleysimon.clock.debug.status.summary",
+            provider.getType(uri),
+        )
+        assertNull(provider.getType(FamilyStatusContract.Clock.CONTENT_URI))
     }
 
     @Test
@@ -94,10 +98,6 @@ class ClockStatusProviderTest {
             null,
         ).use {
             val first = it.moveToFirst()
-            println(
-                "S1_RELEASE_URI_THROUGH_DEBUG_PROVIDER " +
-                    "uri=${FamilyStatusContract.Clock.CONTENT_URI} count=${it.count} moveToFirst=$first",
-            )
             assertEquals("release authority must not match the debug provider", 0, it.count)
             assertFalse("release authority must not return a debug row", first)
         }
@@ -129,11 +129,11 @@ class ClockStatusProviderTest {
         assertSame(releaseContext, releaseProvider.context)
         ShadowContentResolver.registerProviderInternal(releaseAuthority, releaseProvider)
         assertSame(releaseProvider, ShadowContentResolver.getProvider(releaseUri))
-        println("S2_REAL_RELEASE_ATTACH_PACKAGE=${releaseProvider.context?.packageName} uri=$releaseUri")
 
         val snapshot = knownSnapshot()
         ClockStatusStore(context).update(snapshot)
         releaseContext.contentResolver.query(releaseUri, null, null, null, null)!!.use {
+            assertEquals(releaseUri, it.notificationUri)
             assertArrayEquals(FamilyStatusContract.Clock.PROJECTION, it.columnNames)
             assertEquals(1, it.count)
             assertTrue(it.moveToFirst())
@@ -211,7 +211,7 @@ class ClockStatusProviderTest {
             }
         }
         context.contentResolver.registerContentObserver(
-            FamilyStatusContract.Clock.CONTENT_URI,
+            debugContentUri(),
             true,
             observer,
         )

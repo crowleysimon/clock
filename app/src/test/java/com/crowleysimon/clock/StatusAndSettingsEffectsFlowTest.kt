@@ -73,7 +73,6 @@ class StatusAndSettingsEffectsFlowTest {
         hiltRule.inject()
         val actualPackage = context.packageName
         assertEquals("com.crowleysimon.clock.debug", actualPackage)
-        println("S1_RUNTIME_PACKAGE_CONTROL=$actualPackage")
         val debugAuthority = "$actualPackage.status"
         assertEquals("com.crowleysimon.clock.debug.status", debugAuthority)
         val controller = Robolectric.buildContentProvider(ClockStatusProvider::class.java)
