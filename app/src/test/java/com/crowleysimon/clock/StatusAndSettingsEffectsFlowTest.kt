@@ -2,6 +2,7 @@ package com.crowleysimon.clock
 
 import android.app.AlarmManager
 import android.content.Context
+import android.net.Uri
 import android.view.KeyEvent
 import androidx.test.core.app.ApplicationProvider
 import com.crowleysimon.clock.data.AlarmDao
@@ -70,14 +71,20 @@ class StatusAndSettingsEffectsFlowTest {
     fun setUp() {
         ShadowAlarmManager.reset()
         hiltRule.inject()
-        Robolectric.buildContentProvider(ClockStatusProvider::class.java)
-            .create(FamilyStatusContract.Clock.AUTHORITY)
+        val actualPackage = context.packageName
+        assertEquals("com.crowleysimon.clock.debug", actualPackage)
+        println("S1_RUNTIME_PACKAGE_CONTROL=$actualPackage")
+        val debugAuthority = "$actualPackage.status"
+        assertEquals("com.crowleysimon.clock.debug.status", debugAuthority)
+        val controller = Robolectric.buildContentProvider(ClockStatusProvider::class.java)
+            .create(debugAuthority)
+        assertEquals("com.crowleysimon.clock.debug", controller.get().context?.packageName)
         ClockStatusStore(context).update(null)
     }
 
     private fun queryStatus(): ClockStatusSnapshot? =
         context.contentResolver.query(
-            FamilyStatusContract.Clock.CONTENT_URI,
+            Uri.parse("content://${context.packageName}.status/${FamilyStatusContract.PATH_SUMMARY}"),
             FamilyStatusContract.Clock.PROJECTION,
             null,
             null,

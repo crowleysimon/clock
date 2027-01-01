@@ -14,12 +14,14 @@ import com.crowleysimon.family.ui.status.FamilyStatusContract
  */
 class ClockStatusProvider : ContentProvider() {
 
-    private val uriMatcher = UriMatcher(UriMatcher.NO_MATCH).apply {
-        addURI(
-            FamilyStatusContract.Clock.AUTHORITY,
-            FamilyStatusContract.PATH_SUMMARY,
-            CODE_SUMMARY,
-        )
+    private val uriMatcher by lazy {
+        UriMatcher(UriMatcher.NO_MATCH).apply {
+            addURI(
+                "${requireNotNull(context).packageName}.status",
+                FamilyStatusContract.PATH_SUMMARY,
+                CODE_SUMMARY,
+            )
+        }
     }
 
     override fun onCreate(): Boolean = true

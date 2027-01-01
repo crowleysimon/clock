@@ -2,7 +2,11 @@ package com.crowleysimon.clock.status
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
+import android.content.pm.ProviderInfo
 import android.database.ContentObserver
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -22,7 +26,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -32,6 +39,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = android.app.Application::class)
@@ -43,16 +51,131 @@ class ClockStatusProviderTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        assertEquals("com.crowleysimon.clock.debug", context.packageName)
+        println("S1_RUNTIME_PACKAGE_CONTROL=${context.packageName}")
+        assertEquals("com.crowleysimon.clock.debug.status", debugAuthority())
         provider = Robolectric.buildContentProvider(ClockStatusProvider::class.java)
-            .create(FamilyStatusContract.Clock.AUTHORITY)
+            .create(debugAuthority())
             .get()
+        assertEquals("com.crowleysimon.clock.debug", provider.context?.packageName)
         ClockStatusStore(context).update(null)
+    }
+
+    @Test
+    fun `debug identity is registered and queried through the real content resolver`() {
+        val snapshot = knownSnapshot()
+        ClockStatusStore(context).update(snapshot)
+        val uri = debugContentUri()
+        assertEquals("content://com.crowleysimon.clock.debug.status/summary", uri.toString())
+
+        context.contentResolver.query(uri, FamilyStatusContract.Clock.PROJECTION, null, null, null)!!.use {
+            val first = it.moveToFirst()
+            println("S1_DEBUG_RESOLVER_QUERY uri=$uri count=${it.count} moveToFirst=$first")
+            assertArrayEquals(FamilyStatusContract.Clock.PROJECTION, it.columnNames)
+            assertEquals(1, it.count)
+            assertTrue(first)
+            assertEquals(snapshot.text, it.getString(0))
+            assertEquals(snapshot.kind, it.getString(1))
+            assertEquals(snapshot.targetEpochMs, it.getLong(2))
+            assertEquals(snapshot.label, it.getString(3))
+        }
+    }
+
+    @Test
+    fun `release summary URI returns an empty cursor through the debug attached provider`() {
+        ClockStatusStore(context).update(knownSnapshot())
+        assertEquals("com.crowleysimon.clock.debug", provider.context?.packageName)
+
+        provider.query(
+            FamilyStatusContract.Clock.CONTENT_URI,
+            FamilyStatusContract.Clock.PROJECTION,
+            null,
+            null,
+            null,
+        ).use {
+            val first = it.moveToFirst()
+            println(
+                "S1_RELEASE_URI_THROUGH_DEBUG_PROVIDER " +
+                    "uri=${FamilyStatusContract.Clock.CONTENT_URI} count=${it.count} moveToFirst=$first",
+            )
+            assertEquals("release authority must not match the debug provider", 0, it.count)
+            assertFalse("release authority must not return a debug row", first)
+        }
+    }
+
+    @Test
+    fun `real release attachment preserves summary projection snapshot null MIME and read only behavior`() {
+        val releaseApplicationInfo = ApplicationInfo(context.applicationInfo).apply {
+            packageName = "com.crowleysimon.clock"
+        }
+        val releaseContext = object : ContextWrapper(context) {
+            override fun getPackageName(): String = "com.crowleysimon.clock"
+
+            override fun getApplicationInfo(): ApplicationInfo = releaseApplicationInfo
+        }
+        val releaseAuthority = "${releaseContext.packageName}.status"
+        val releaseUri = Uri.parse("content://$releaseAuthority/${FamilyStatusContract.PATH_SUMMARY}")
+        val releaseProvider = ClockStatusProvider()
+        val providerInfo = ProviderInfo().apply {
+            authority = releaseAuthority
+            applicationInfo = releaseApplicationInfo
+            exported = true
+        }
+
+        assertEquals("com.crowleysimon.clock.status", releaseAuthority)
+        assertEquals("content://com.crowleysimon.clock.status/summary", releaseUri.toString())
+        assertEquals(FamilyStatusContract.Clock.CONTENT_URI, releaseUri)
+        releaseProvider.attachInfo(releaseContext, providerInfo)
+        assertSame(releaseContext, releaseProvider.context)
+        ShadowContentResolver.registerProviderInternal(releaseAuthority, releaseProvider)
+        assertSame(releaseProvider, ShadowContentResolver.getProvider(releaseUri))
+        println("S2_REAL_RELEASE_ATTACH_PACKAGE=${releaseProvider.context?.packageName} uri=$releaseUri")
+
+        val snapshot = knownSnapshot()
+        ClockStatusStore(context).update(snapshot)
+        releaseContext.contentResolver.query(releaseUri, null, null, null, null)!!.use {
+            assertArrayEquals(FamilyStatusContract.Clock.PROJECTION, it.columnNames)
+            assertEquals(1, it.count)
+            assertTrue(it.moveToFirst())
+            assertEquals(snapshot.text, it.getString(0))
+            assertEquals(snapshot.kind, it.getString(1))
+            assertEquals(snapshot.targetEpochMs, it.getLong(2))
+            assertEquals(snapshot.label, it.getString(3))
+        }
+        releaseContext.contentResolver.query(
+            releaseUri,
+            arrayOf("unknown_column"),
+            null,
+            null,
+            null,
+        )!!.use {
+            assertTrue(it.moveToFirst())
+            assertNull(it.getString(0))
+        }
+        assertEquals(
+            "vnd.android.cursor.item/vnd.com.crowleysimon.clock.status.summary",
+            releaseProvider.getType(releaseUri),
+        )
+        ClockStatusStore(context).update(null)
+        releaseContext.contentResolver.query(releaseUri, null, null, null, null)!!.use {
+            assertEquals(0, it.count)
+            assertFalse(it.moveToFirst())
+        }
+        assertThrowsUnsupported {
+            releaseProvider.insert(releaseUri, ContentValues())
+        }
+        assertThrowsUnsupported {
+            releaseProvider.update(releaseUri, ContentValues(), null, null)
+        }
+        assertThrowsUnsupported {
+            releaseProvider.delete(releaseUri, null, null)
+        }
     }
 
     @Test
     fun `query returns empty cursor when no timer or alarm snapshot is stored`() {
         context.contentResolver.query(
-            FamilyStatusContract.Clock.CONTENT_URI,
+            debugContentUri(),
             FamilyStatusContract.Clock.PROJECTION,
             null,
             null,
@@ -175,9 +298,22 @@ class ClockStatusProviderTest {
         }
     }
 
+    private fun debugAuthority(): String = "${context.packageName}.status"
+
+    private fun debugContentUri(): Uri =
+        Uri.parse("content://${debugAuthority()}/${FamilyStatusContract.PATH_SUMMARY}")
+
+    private fun knownSnapshot(): ClockStatusSnapshot =
+        ClockStatusSnapshot(
+            text = "Timer 02:00",
+            kind = FamilyStatusContract.Clock.KIND_TIMER,
+            targetEpochMs = 42_000L,
+            label = "kitchen",
+        )
+
     private fun queryRow(): ClockStatusSnapshot? =
         context.contentResolver.query(
-            FamilyStatusContract.Clock.CONTENT_URI,
+            debugContentUri(),
             FamilyStatusContract.Clock.PROJECTION,
             null,
             null,
