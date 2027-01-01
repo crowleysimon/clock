@@ -2,6 +2,7 @@ package com.crowleysimon.clock.status
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.content.UriMatcher
 import android.database.Cursor
 import android.database.MatrixCursor
@@ -14,12 +15,14 @@ import com.crowleysimon.family.ui.status.FamilyStatusContract
  */
 class ClockStatusProvider : ContentProvider() {
 
-    private val uriMatcher = UriMatcher(UriMatcher.NO_MATCH).apply {
-        addURI(
-            FamilyStatusContract.Clock.AUTHORITY,
-            FamilyStatusContract.PATH_SUMMARY,
-            CODE_SUMMARY,
-        )
+    private val uriMatcher by lazy {
+        UriMatcher(UriMatcher.NO_MATCH).apply {
+            addURI(
+                authority(requireNotNull(context)),
+                FamilyStatusContract.PATH_SUMMARY,
+                CODE_SUMMARY,
+            )
+        }
     }
 
     override fun onCreate(): Boolean = true
@@ -50,16 +53,18 @@ class ClockStatusProvider : ContentProvider() {
             }
             cursor.addRow(row)
         }
-        cursor.setNotificationUri(ctx.contentResolver, FamilyStatusContract.Clock.CONTENT_URI)
+        cursor.setNotificationUri(ctx.contentResolver, contentUri(ctx))
         return cursor
     }
 
-    override fun getType(uri: Uri): String? =
-        if (uriMatcher.match(uri) == CODE_SUMMARY) {
-            "vnd.android.cursor.item/vnd.${FamilyStatusContract.Clock.AUTHORITY}.${FamilyStatusContract.PATH_SUMMARY}"
+    override fun getType(uri: Uri): String? {
+        val ctx = context ?: return null
+        return if (uriMatcher.match(uri) == CODE_SUMMARY) {
+            "vnd.android.cursor.item/vnd.${authority(ctx)}.${FamilyStatusContract.PATH_SUMMARY}"
         } else {
             null
         }
+    }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri? {
         throw UnsupportedOperationException("ClockStatusProvider is read-only")
@@ -78,7 +83,12 @@ class ClockStatusProvider : ContentProvider() {
         throw UnsupportedOperationException("ClockStatusProvider is read-only")
     }
 
-    private companion object {
+    internal companion object {
         const val CODE_SUMMARY = 1
+
+        fun authority(context: Context): String = "${context.packageName}.status"
+
+        fun contentUri(context: Context): Uri =
+            Uri.parse("content://${authority(context)}/${FamilyStatusContract.PATH_SUMMARY}")
     }
 }

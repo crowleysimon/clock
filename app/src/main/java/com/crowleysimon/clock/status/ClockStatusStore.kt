@@ -2,12 +2,11 @@ package com.crowleysimon.clock.status
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.crowleysimon.family.ui.status.FamilyStatusContract
 
 /**
  * Lightweight SharedPreferences store holding the latest glanceable status
  * snapshot for [ClockStatusProvider]. Every update writes synchronously-visible
- * prefs and notifies [FamilyStatusContract.Clock.CONTENT_URI].
+ * prefs and notifies [ClockStatusProvider.contentUri].
  */
 class ClockStatusStore(context: Context) {
 
@@ -25,7 +24,7 @@ class ClockStatusStore(context: Context) {
                 .putString(KEY_LABEL, snapshot.label)
                 .apply()
         }
-        appContext.contentResolver.notifyChange(FamilyStatusContract.Clock.CONTENT_URI, null)
+        appContext.contentResolver.notifyChange(ClockStatusProvider.contentUri(appContext), null)
     }
 
     fun read(): ClockStatusSnapshot? = read(appContext)

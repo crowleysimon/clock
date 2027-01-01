@@ -107,7 +107,7 @@
         <!-- Exported read-only status summary for the Launcher glanceable strip. -->
         <provider
             android:name=".status.ClockStatusProvider"
-            android:authorities="com.crowleysimon.clock.status"
+            android:authorities="${applicationId}.status"
             android:exported="true" />
     </application>
 
